@@ -1,4 +1,4 @@
-import type { Board, TaskList } from '../../model';
+import type { Board, Card, Column, TaskList } from '../../model';
 import type { ListTask } from '../../model/queryItems';
 import { live } from './indexes';
 import type { Row, StoreState } from './types';
@@ -64,24 +64,29 @@ export interface DueCard {
 const dueCards = memo(
   (
     open: readonly Board[],
+    columns: StoreState['tables']['columns'],
     cards: StoreState['tables']['cards'],
   ): readonly DueCard[] => {
     const titles = new Map(open.map((b) => [b.id, b.title]));
-    const out: DueCard[] = [];
+    const found: Card[] = [];
     for (const row of cards.values()) {
       const c = row.data;
-      const boardTitle = titles.get(c.boardId);
-      if (!live(row) || c.archived || !c.due || boardTitle === undefined) continue;
-      out.push({
-        kind: 'deckCard', boardId: c.boardId, boardTitle, cardId: c.id, columnId: c.columnId,
-        title: c.title, due: c.due, done: c.done,
-      });
+      if (live(row) && !c.archived && c.due && titles.has(c.boardId)) found.push(c);
     }
-    return out;
+    const boardAt = new Map(open.map((b, i) => [b.id, i]));
+    const byPlace = (a: { order: number; id: string }, b: { order: number; id: string }) => a.order - b.order || compareById(a, b);
+    const columnOf = (c: Card): Pick<Column, 'id' | 'order'> => columns.get(c.columnId)?.data ?? { id: c.columnId, order: Infinity };
+    return found
+      .sort((a, b) => boardAt.get(a.boardId)! - boardAt.get(b.boardId)!
+        || (a.columnId === b.columnId ? 0 : byPlace(columnOf(a), columnOf(b))) || byPlace(a, b))
+      .map((c) => ({
+        kind: 'deckCard', boardId: c.boardId, boardTitle: titles.get(c.boardId)!, cardId: c.id, columnId: c.columnId,
+        title: c.title, due: c.due!, done: c.done,
+      }));
   },
 );
 
-/** Cards with a due date on open boards, not archived. */
+/** Cards with a due date on open boards, not archived: by board (`selectBoards`), column and place in the column. */
 export function selectDueCards(state: StoreState): readonly DueCard[] {
-  return dueCards(selectBoards(state), state.tables.cards);
+  return dueCards(selectBoards(state), state.tables.columns, state.tables.cards);
 }

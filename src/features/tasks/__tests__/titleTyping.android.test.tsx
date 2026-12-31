@@ -904,9 +904,9 @@ test.each([
 
 test('Today: a new row goes to its own place once it is left, so Backspace out of it waits for JavaScript', async () => {
   const rows = [['A', 'Alpha', '', 'Test', TODAY], ['B', 'Beta', '', 'Test', TODAY], ['C', 'Gamma', '', 'Test', TODAY]];
-  // Undated until then, it is sorted to the end.
+  // Due like the others, that is where it was typed: after Beta, as in its list.
   const options = { Screen: Today, rows };
-  expect(await type('B|x|<<<y', 'instant', options)).toBe('Alpha, Beta, Gammay, x');
+  expect(await type('B|x|<<<y', 'instant', options)).toBe('Alpha, Betay, Gamma, x');
   // The field stays in the emptied row, and shows that.
   for (const keys of ['B|x|<<<y', 'B|x,;|<<<y']) {
     expect(await type(keys, 'stalled', options)).toBe('Alpha, Beta, Gamma, y');
@@ -914,7 +914,7 @@ test('Today: a new row goes to its own place once it is left, so Backspace out o
     expect(unlike).toBe('');
   }
   // The screen shows that place by now.
-  expect(await type('B|x|,;<<<y', 'stalled', options)).toBe('Alpha, Beta, Gammay, x');
+  expect(await type('B|x|,;<<<y', 'stalled', options)).toBe('Alpha, Betay, Gamma, x');
 });
 
 test('a late Backspace leaves editing in the row tapped meanwhile', async () => {

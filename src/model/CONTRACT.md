@@ -49,7 +49,8 @@ without `X-APPLE-SORT-ORDER` reads as the seconds from 2001-01-01 to its `CREATE
 Pure functions over `ListTask { listId, task }` items from many lists. No clock, no implicit zone:
 `QueryContext { now, timeZone? }` (default `deviceTimeZone`; tests use `fixedOffsetTimeZone` /
 `ianaTimeZone`). Input order is significant: list groups appear in order of their first task and ties
-keep input order (the app passes the store's tasks as `selectListTasks` gives them).
+keep input order (the app passes the store's tasks as `selectListTasks` gives them), except in Today and
+Scheduled, where tasks due at the same time have a fixed order of their own (below).
 Every result has `count` = number of items; home tiles use `homeCounts`, which calls the same functions.
 Items are `TaskItem` (`key = taskKey(listId, uid)`, UIDs are unique only per list) or, in Today and
 Scheduled only, `DeckItem` (`kind: 'deck'`, the caller's `DueItem` as `card`, `key = deck:<cardId>`).
@@ -60,8 +61,8 @@ Module split: `queryDates.ts` (time zones, `localDayOf`, `shiftDay`, `taskDueInf
 |---|---|
 | `taskDueInfo(due, ctx)` | All-day `YYYY-MM-DD` names a day, overdue from the next day on. Timed (ISO instant): local day and minutes in the zone, overdue once `instant <= now`. Unparseable → `undefined`. |
 | `deckDueInfo(due, ctx)` | `YYYY-MM-DD` (src/data/deck's mapping of a local 23:59 due) is all-day. An instant is a timed due, except a local time of exactly 23:59 (any seconds) counts as all-day on that day (`docs/nextcloud-api.md` Part D). |
-| `todayList(tasks, cards, ctx)` | Open tasks / open cards (`done === null`) whose local day ≤ today. Groups in this order, empty ones omitted: `overdue` (earlier days), `allDay`, `morning` (< 12:00), `afternoon` (12:00–16:59), `tonight` (≥ 17:00). A timed item earlier today stays in its part of the day with `due.overdue = true`. Sorted by day, all-day before timed, then time. |
-| `scheduledList(tasks, cards, ctx)` | All open dated items: one `overdue` group (days before today), then one group per day ascending (`kind` `today` / `tomorrow` / `day`, `day` = YYYY-MM-DD). Same sort. |
+| `todayList(tasks, cards, ctx, lists = [])` | Open tasks / open cards (`done === null`) whose local day ≤ today. Groups in this order, empty ones omitted: `overdue` (earlier days), `allDay`, `morning` (< 12:00), `afternoon` (12:00–16:59), `tonight` (≥ 17:00). A timed item earlier today stays in its part of the day with `due.overdue = true`. Sorted by day, all-day before timed, then time. Due at the same time: tasks before cards; tasks by list (`lists`: the list ids in Home's order, lists it doesn't name last, as they come), then as `flattenVisible` orders the whole list (sibling order, subtasks under their parents, also when a parent is undated or completed); cards in input order (`selectDueCards`: board, column, place in the column). So only a new due, a move or a reorder moves an item, never another edit. |
+| `scheduledList(tasks, cards, ctx, lists = [])` | All open dated items: one `overdue` group (days before today), then one group per day ascending (`kind` `today` / `tomorrow` / `day`, `day` = YYYY-MM-DD). Same sort. |
 | `allList(tasks, showCompleted = false)` | Open tasks by list, each list as `flattenVisible(…, { showCompleted: false })` shows it (completed subtrees hidden, `depth`, `hasChildren`). Lists without open tasks are omitted. |
 | `completedList(tasks, ctx, 'date' \| 'list')` | Completed tasks, newest `completedAt` first (missing last). `'date'`: one group per local completion day, newest day first, then `undated`. `'list'`: one group per list. |
 | `evaluateSmartList(filter, tasks, ctx)` | `SmartListFilter` (same shape as `SmartListDefinition['filter']`). All criteria must hold; missing criteria and **empty** tag/list selections impose nothing. Tags `any`/`all`, case-insensitive. Time: `hasTime` or `noTime` (includes undated). Date: `next` (N days including today), `noDate`, `today` (local day = today), `overdue` (open and overdue), `scheduled` (has a due), `hasTime` (timed), `range` (local day within both dates, inclusive). Reminders only. Grouped by list, flat (`depth` 0). |

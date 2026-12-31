@@ -34,15 +34,16 @@ export function sectionsFor(
 ): Section[] {
   const today = localDayOf(now);
   const key = route.slice(route.indexOf(':') + 1);
+  const listOrder = lists?.map(({ id }) => id);
   switch (route) {
     case 'smart:Today':
-      return todayList(tasks, dueItems, { now }).groups.map((g) => ({
+      return todayList(tasks, dueItems, { now }, listOrder).groups.map((g) => ({
         ...g,
         title: todayLabels[g.id],
         day: today,
       }));
     case 'smart:Scheduled':
-      return scheduledList(tasks, dueItems, { now }).groups.map((g) => ({
+      return scheduledList(tasks, dueItems, { now }, listOrder).groups.map((g) => ({
         ...g,
         title: g.day ? dayLabel(g.day, today) : 'Overdue',
       }));

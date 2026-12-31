@@ -6,7 +6,6 @@ Refactors, and faults we know of. Add an entry with its scope and starting files
 
 - A title that a sync renames while its row is open goes back to the old one on leaving the row, even if nothing was typed. (`model/reducer.ts` `blurEdit`, `features/tasks/useEditableTitle.ts`)
 - A list that is deleted elsewhere while it is open leaves its empty screen. (`features/tasks/useTaskListScreen.ts`)
-- In Today and Scheduled, items with the same due date keep the store's order, so an edited one can jump behind the others. (`model/queries.ts` `datedItems`)
 - A time in an hour that the clock change skips just before midnight, as in Greenland, moves the date. (`features/tasks/details/dueLogic.ts` `setTime`)
 - Done on a card whose new column was deleted meanwhile leaves the card where it was, without a message. (`data/store/boardSession.ts` `moveCardToColumnEnd`)
 - Saving an edited comment overwrites what a sync changed in it meanwhile. (`features/deck/useDiscussion.ts`)

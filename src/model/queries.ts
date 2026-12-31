@@ -18,6 +18,7 @@ import type { Task, TaskMap } from './types';
  * functions run in the app (device zone) and in tests (fixed or IANA zones).
  *
  * Input order matters: lists appear in the order of their first task, and ties keep input order.
+ * Not in Today and Scheduled: see `datedItems`.
  * The app passes the store's tasks as `selectListTasks` gives them.
  * Home tile counts are the `count` of the same results (`homeCounts`).
  */
@@ -107,11 +108,46 @@ function compareDue(a: DueInfo, b: DueInfo): number {
   return (a.instant ?? 0) - (b.instant ?? 0);
 }
 
-/** Open dated tasks and open Deck cards, tasks first (ties keep this order), sorted by due. */
+/**
+ * The order of tasks that are due at the same time: by list (as `lists` names them, the others after in
+ * the order they come), and in a list by its manual order, subtasks under their parents. An edit of
+ * anything else never moves one. Worked out only for the lists that have such tasks.
+ */
+function placeOrder(tasks: readonly ListTask[], lists: readonly string[]) {
+  let maps: Map<string, ListTask[]> | undefined;
+  let ranks: Map<string, number>;
+  const places = new Map<string, Map<string, number>>();
+  const load = () => {
+    maps = byList(tasks);
+    ranks = new Map([...new Set([...lists, ...maps.keys()])].map((id, i) => [id, i]));
+    return maps;
+  };
+  const placesIn = (listId: string) => {
+    let found = places.get(listId);
+    if (!found) {
+      const map = Object.fromEntries((maps ?? load()).get(listId)!.map(({ task }) => [task.uid, task]));
+      const rows = flattenVisible(map, { collapsed: new Set(), showCompleted: true });
+      places.set(listId, (found = new Map(rows.map((row, i) => [row.uid, i]))));
+    }
+    return found;
+  };
+  return (a: TaskItem, b: TaskItem): number => {
+    if (!maps) load();
+    if (a.listId !== b.listId) return ranks.get(a.listId)! - ranks.get(b.listId)!;
+    const inList = placesIn(a.listId);
+    return inList.get(a.task.uid)! - inList.get(b.task.uid)!;
+  };
+}
+
+/**
+ * Open dated tasks and open Deck cards, sorted by due. Due at the same time: tasks first, by
+ * `placeOrder`, then the cards in input order (`selectDueCards`: board, column, place in the column).
+ */
 function datedItems<D extends DeckDue>(
   tasks: readonly ListTask[],
   cards: readonly D[],
-  ctx: QueryContext
+  ctx: QueryContext,
+  lists: readonly string[]
 ): (SmartItem<D> & { due: DueInfo })[] {
   const out: (SmartItem<D> & { due: DueInfo })[] = [];
   for (const t of tasks) {
@@ -124,7 +160,9 @@ function datedItems<D extends DeckDue>(
     const due = deckDueInfo(card.due, ctx);
     if (due) out.push({ kind: 'deck', key: `deck:${card.cardId}`, card, due });
   }
-  return out.sort((a, b) => compareDue(a.due, b.due));
+  const inPlace = placeOrder(tasks, lists);
+  return out.sort((a, b) => compareDue(a.due, b.due)
+    || (a.kind === 'task' && b.kind === 'task' ? inPlace(a, b) : a.kind === b.kind ? 0 : a.kind === 'task' ? -1 : 1));
 }
 
 function groupBy<I, K>(items: readonly I[], keyOf: (item: I) => K): Map<K, I[]> {
@@ -149,14 +187,16 @@ const TODAY_ORDER: TodayGroupId[] = ['overdue', 'allDay', 'morning', 'afternoon'
  * Today: open items due today or earlier. Earlier days form "Overdue"; today's all-day items
  * "All-Day"; timed items fall into Morning (before 12:00), Afternoon (12:00-16:59) and Tonight
  * (from 17:00) by local time, also when their time has passed (`due.overdue` marks those).
+ * `lists`: the lists' ids in Home's order, for items due at the same time.
  */
 export function todayList<D extends DeckDue = DeckDue>(
   tasks: readonly ListTask[],
   cards: readonly D[],
-  ctx: QueryContext
+  ctx: QueryContext,
+  lists: readonly string[] = []
 ): SmartListResult<TodayGroup<D>> {
   const today = localDayOf(ctx.now, ctx.timeZone);
-  const items = datedItems(tasks, cards, ctx).filter((i) => i.due.day <= today);
+  const items = datedItems(tasks, cards, ctx, lists).filter((i) => i.due.day <= today);
   const byId = groupBy(items, (i): TodayGroupId => {
     if (i.due.day < today) return 'overdue';
     if (i.due.allDay) return 'allDay';
@@ -167,15 +207,16 @@ export function todayList<D extends DeckDue = DeckDue>(
   return { groups, count: items.length };
 }
 
-/** Scheduled: open dated items; one "Overdue" group for past days, then one group per day. */
+/** Scheduled: open dated items; one "Overdue" group for past days, then one group per day. `lists` as in `todayList`. */
 export function scheduledList<D extends DeckDue = DeckDue>(
   tasks: readonly ListTask[],
   cards: readonly D[],
-  ctx: QueryContext
+  ctx: QueryContext,
+  lists: readonly string[] = []
 ): SmartListResult<ScheduledGroup<D>> {
   const today = localDayOf(ctx.now, ctx.timeZone);
   const tomorrow = shiftDay(today, 1);
-  const items = datedItems(tasks, cards, ctx);
+  const items = datedItems(tasks, cards, ctx, lists);
   const groups: ScheduledGroup<D>[] = [];
   for (const [key, list] of groupBy(items, (i) => (i.due.day < today ? 'overdue' : i.due.day))) {
     if (key === 'overdue') {

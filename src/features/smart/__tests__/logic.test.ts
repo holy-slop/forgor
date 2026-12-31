@@ -1,5 +1,8 @@
 import { sectionsFor, pinRows } from '../sections';
 import { allList, evaluateSmartList, fixedOffsetTimeZone, todayList, type Card, type Task } from '../../../model';
+import { makeWorkspace } from '../../../data/store/__tests__/fixtures';
+import { updateTask } from '../../../data/store/lists';
+import { selectDueCards, selectListTasks, selectLists } from '../../../data/store/selectors';
 import { cardsWithLabel, dayLabel, defaultList, filterFrom, todayLabels } from '../logic';
 
 const ctx = { now: new Date('2026-12-30T10:00Z'), timeZone: fixedOffsetTimeZone(0) };
@@ -192,4 +195,27 @@ test('cardsWithLabel matches label titles case-insensitively and skips archived 
   expect(cardsWithLabel(boards, 'home').map((c) => c.id)).toEqual(['c1', 'c4', 'c5']);
   expect(cardsWithLabel(boards, ' Work ')).toEqual([boards[0].columns[1].cards[0]]);
   expect(cardsWithLabel(boards, 'garden')).toEqual([]);
+});
+
+test.each(['smart:Today', 'smart:Scheduled'])('%s: editing a reminder keeps its place among those due at the same time, and lists follow Home', async (route) => {
+  const due = '2026-12-30';
+  const { workspace, ids } = await makeWorkspace({
+    lists: [{ name: 'First', tasks: [{ title: 'a', due }, { title: 'b', due }] }, { name: 'Second', tasks: [{ title: 'c', due }, { title: 'd', due }] }],
+    boards: [{ title: 'Board', columns: [{ title: 'Column', cards: [{ title: 'card', due }] }] }],
+  });
+  const shown = () => {
+    const state = workspace.store.getState();
+    const data = { tasks: selectListTasks(state), dueItems: selectDueCards(state), lists: selectLists(state) };
+    return sectionsFor(route, data, ctx.now, false).flatMap((s) => s.items.map((i) => (i.kind === 'task' ? i.task.title : i.card.title)));
+  };
+  expect(shown()).toEqual(['a', 'b', 'c', 'd', 'card']);
+  const rename = (list: string, title: string) => {
+    const [uid] = Object.entries(workspace.store.getState().index.tasksByList.get(ids[list])!).find(([, t]) => t.title === title)!;
+    workspace.store.transact((tx) => void updateTask(tx, ids[list], uid, { title: title + '!' }));
+  };
+  rename('First', 'a');
+  rename('Second', 'c');
+  expect(shown()).toEqual(['a!', 'b', 'c!', 'd', 'card']);
+  workspace.reorderLists([ids.Second, ids.First]);
+  expect(shown()).toEqual(['c!', 'd', 'a!', 'b', 'card']);
 });

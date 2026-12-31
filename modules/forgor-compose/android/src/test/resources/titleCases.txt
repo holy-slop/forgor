@@ -2331,14 +2331,14 @@ go
 >	7	0	1	return	new0	milk	-
 name	0	2	new1		A~aa~00;B~bb~00;new0~milk~00	?;new1~~00	?;new1~~00
 =	.	-
-name	0	2	new1		A~aa~00;B~bb~00;C~cc~00;new0~milk~00	?;new1~~00	?;new1~~00
+name	0	2	new1		A~aa~00;B~bb~00;new0~milk~00	?;new1~~00	?;new1~~00
 =	.	-
 raw	
 =	milk	
 >	8	0	2	up	new1		new0
-name	0	3	new0	milk	A~aa~00;B~bb~00;C~cc~00	?;new0~milk~00	?
+name	0	3	new0	milk	A~aa~00;B~bb~00	?;new0~milk~00	?
 =	milk	-
-name	0	3	new0	milk	A~aa~00;B~bb~00;C~cc~00	?;new0~milk~00	?
+name	0	3	new0	milk	A~aa~00;B~bb~00	?;new0~milk~00	?
 =	milk	-
 raw	mil
 =	mil	-
@@ -2353,18 +2353,18 @@ raw
 =	.	-
 >	12	0	3	text	new0		-
 raw	
-=	cc	
->	13	0	3	up	new0		C
-name	0	4	C	cc	A~aa~00;B~bb~00	?;C~cc~00	?
-=	cc	-
-name	0	4	C	cc	A~aa~00;B~bb~00	?;C~cc~00	?
-=	cc	-
+=	bb	
+>	13	0	3	up	new0		B
+name	0	4	B	bb	A~aa~00	?;B~bb~00	?
+=	bb	-
+name	0	4	B	bb	A~aa~00	?;B~bb~00	?
+=	bb	-
 go
-=	.	cc
->	14	0	4	return	C	cc	-
-name	0	5	new2		A~aa~00;B~bb~00;C~cc~00	?;new2~~00	?;new2~~00
+=	.	bb
+>	14	0	4	return	B	bb	-
+name	0	5	new2		A~aa~00;B~bb~00	?;new2~~00	?;new2~~00
 =	.	-
-name	0	5	new2		A~aa~00;B~bb~00;C~cc~00	?;new2~~00	?;new2~~00
+name	0	5	new2		A~aa~00;B~bb~00	?;new2~~00	?;new2~~00
 =	.	-
 raw	.e
 =	.e	-
@@ -2378,9 +2378,9 @@ raw	.egg
 go
 =	.	egg
 >	18	0	5	return	new2	egg	-
-name	0	6	new3		A~aa~00;B~bb~00;C~cc~00;new2~egg~00	?;new3~~00	?;new3~~00
+name	0	6	new3		A~aa~00;B~bb~00;new2~egg~00	?;new3~~00	?;new3~~00
 =	.	-
-name	0	6	new3		A~aa~00;B~bb~00;C~cc~00;new0~milk~00;new2~egg~00	?;new3~~00	?;new3~~00
+name	0	6	new3		A~aa~00;B~bb~00;new2~egg~00	?;new3~~00	?;new3~~00
 =	.	-
 raw	.h
 =	.h	-
@@ -2461,9 +2461,9 @@ raw	.ha
 raw	.ham
 =	.ham	bb
 >	20	0	5	text	+0.5	ham	-
-name	0	5	new2		A~aa~00;B~bb~00;C~cc~00;new0~milk~00;new1~egg~00	?;new2~~00	?;new2~~00
+name	0	5	new2		A~aa~00;B~bb~00;new0~milk~00;new1~egg~00	?;new2~~00	?;new2~~00
 =	.ham	-
-name	0	5	new2		A~aa~00;B~bb~00;C~cc~00;new0~milk~00;new1~egg~00	?;new2~~00	?;new2~~00
+name	0	5	new2		A~aa~00;B~bb~00;new0~milk~00;new1~egg~00	?;new2~~00	?;new2~~00
 =	.ham	-
 case	Today aa C|<<<<|egg|ham instant
 field
@@ -2524,7 +2524,7 @@ go
 >	11	0	4	return	new1	egg	-
 name	0	5	new2		A~aa~00;B~bb~00;new1~egg~00	?;new2~~00	?;new2~~00
 =	.	-
-name	0	5	new2		A~aa~00;B~bb~00;C~cc~00;new1~egg~00	?;new2~~00	?;new2~~00
+name	0	5	new2		A~aa~00;B~bb~00;new1~egg~00	?;new2~~00	?;new2~~00
 =	.	-
 raw	.h
 =	.h	-
@@ -2620,21 +2620,21 @@ go
 >	6	0	1	return	B	bbq	-
 name	0	2	new0		A~aa~00;B~bbq~00	?;new0~~00	?;new0~~00
 =	.	-
-name	0	2	new0		A~aa~00;C~cc~00;B~bbq~00	?;new0~~00	?;new0~~00
+name	0	2	new0		A~aa~00;B~bbq~00	?;new0~~00	?;new0~~00
 =	.	-
 raw	
 =	bbq	
 >	7	0	2	up	new0		B
-name	0	3	B	bbq	A~aa~00;C~cc~00	?;B~bbq~00	?
+name	0	3	B	bbq	A~aa~00	?;B~bbq~00	?
 =	bbq	-
-name	0	3	B	bbq	A~aa~00;C~cc~00	?;B~bbq~00	?
+name	0	3	B	bbq	A~aa~00	?;B~bbq~00	?
 =	bbq	-
 go
 =	.	bbq
 >	8	0	3	return	B	bbq	-
-name	0	4	new1		A~aa~00;C~cc~00;B~bbq~00	?;new1~~00	?;new1~~00
+name	0	4	new1		A~aa~00;B~bbq~00	?;new1~~00	?;new1~~00
 =	.	-
-name	0	4	new1		A~aa~00;C~cc~00;B~bbq~00	?;new1~~00	?;new1~~00
+name	0	4	new1		A~aa~00;B~bbq~00	?;new1~~00	?;new1~~00
 =	.	-
 raw	.e
 =	.e	-
@@ -2648,9 +2648,9 @@ raw	.egg
 go
 =	.	egg
 >	12	0	4	return	new1	egg	-
-name	0	5	new2		A~aa~00;C~cc~00;B~bbq~00;new1~egg~00	?;new2~~00	?;new2~~00
+name	0	5	new2		A~aa~00;B~bbq~00;new1~egg~00	?;new2~~00	?;new2~~00
 =	.	-
-name	0	5	new2		A~aa~00;C~cc~00;B~bbq~00;new1~egg~00	?;new2~~00	?;new2~~00
+name	0	5	new2		A~aa~00;B~bbq~00;new1~egg~00	?;new2~~00	?;new2~~00
 =	.	-
 raw	.h
 =	.h	-
@@ -2714,7 +2714,7 @@ raw	.ham
 >	13	0	3	text	+0.3	ham	-
 name	0	3	new1		A~aa~00;B~bbq~00;C~cc~00;new0~egg~00	?;new1~~00	?;new1~~00
 =	.ham	-
-name	0	3	new1		A~aa~00;C~cc~00;B~bbq~00;new0~egg~00	?;new1~~00	?;new1~~00
+name	0	3	new1		A~aa~00;B~bbq~00;new0~egg~00	?;new1~~00	?;new1~~00
 =	.ham	-
 case	Today aa B|milk|<<<<<<x<|egg instant
 field
@@ -2751,14 +2751,14 @@ go
 >	7	0	1	return	new0	milk	-
 name	0	2	new1		A~aa~00;B~bb~00;new0~milk~00	?;new1~~00	?;new1~~00
 =	.	-
-name	0	2	new1		A~aa~00;B~bb~00;C~cc~00;new0~milk~00	?;new1~~00	?;new1~~00
+name	0	2	new1		A~aa~00;B~bb~00;new0~milk~00	?;new1~~00	?;new1~~00
 =	.	-
 raw	
 =	milk	
 >	8	0	2	up	new1		new0
-name	0	3	new0	milk	A~aa~00;B~bb~00;C~cc~00	?;new0~milk~00	?
+name	0	3	new0	milk	A~aa~00;B~bb~00	?;new0~milk~00	?
 =	milk	-
-name	0	3	new0	milk	A~aa~00;B~bb~00;C~cc~00	?;new0~milk~00	?
+name	0	3	new0	milk	A~aa~00;B~bb~00	?;new0~milk~00	?
 =	milk	-
 raw	mil
 =	mil	-
@@ -2773,24 +2773,24 @@ raw
 =	.	-
 >	12	0	3	text	new0		-
 raw	
-=	cc	
->	13	0	3	up	new0		C
-name	0	4	C	cc	A~aa~00;B~bb~00	?;C~cc~00	?
-=	cc	-
-name	0	4	C	cc	A~aa~00;B~bb~00	?;C~cc~00	?
-=	cc	-
-raw	ccx
-=	ccx	-
->	14	0	4	text	C	ccx	-
-raw	cc
-=	cc	-
->	15	0	4	text	C	cc	-
+=	bb	
+>	13	0	3	up	new0		B
+name	0	4	B	bb	A~aa~00	?;B~bb~00	?
+=	bb	-
+name	0	4	B	bb	A~aa~00	?;B~bb~00	?
+=	bb	-
+raw	bbx
+=	bbx	-
+>	14	0	4	text	B	bbx	-
+raw	bb
+=	bb	-
+>	15	0	4	text	B	bb	-
 go
-=	.	cc
->	16	0	4	return	C	cc	-
-name	0	5	new2		A~aa~00;B~bb~00;C~cc~00	?;new2~~00	?;new2~~00
+=	.	bb
+>	16	0	4	return	B	bb	-
+name	0	5	new2		A~aa~00;B~bb~00	?;new2~~00	?;new2~~00
 =	.	-
-name	0	5	new2		A~aa~00;B~bb~00;C~cc~00	?;new2~~00	?;new2~~00
+name	0	5	new2		A~aa~00;B~bb~00	?;new2~~00	?;new2~~00
 =	.	-
 raw	.e
 =	.e	-
@@ -2865,9 +2865,9 @@ raw	.eg
 raw	.egg
 =	.egg	bb
 >	18	0	4	text	+0.4	egg	-
-name	0	4	new1		A~aa~00;B~bb~00;C~cc~00;new0~milk~00	?;new1~~00	?;new1~~00
+name	0	4	new1		A~aa~00;B~bb~00;new0~milk~00	?;new1~~00	?;new1~~00
 =	.egg	-
-name	0	4	new1		A~aa~00;B~bb~00;C~cc~00;new0~milk~00	?;new1~~00	?;new1~~00
+name	0	4	new1		A~aa~00;B~bb~00;new0~milk~00	?;new1~~00	?;new1~~00
 =	.egg	-
 case	Scheduled aa B|milk|<<<<<<|egg|ham instant
 field
@@ -2904,14 +2904,14 @@ go
 >	7	0	1	return	new0	milk	-
 name	0	2	new1		A~aa~00;B~bb~00;new0~milk~00	?;new1~~00	?;new1~~00
 =	.	-
-name	0	2	new1		A~aa~00;B~bb~00;C~cc~00;new0~milk~00	?;new1~~00	?;new1~~00
+name	0	2	new1		A~aa~00;B~bb~00;new0~milk~00	?;new1~~00	?;new1~~00
 =	.	-
 raw	
 =	milk	
 >	8	0	2	up	new1		new0
-name	0	3	new0	milk	A~aa~00;B~bb~00;C~cc~00	?;new0~milk~00	?
+name	0	3	new0	milk	A~aa~00;B~bb~00	?;new0~milk~00	?
 =	milk	-
-name	0	3	new0	milk	A~aa~00;B~bb~00;C~cc~00	?;new0~milk~00	?
+name	0	3	new0	milk	A~aa~00;B~bb~00	?;new0~milk~00	?
 =	milk	-
 raw	mil
 =	mil	-
@@ -2926,18 +2926,18 @@ raw
 =	.	-
 >	12	0	3	text	new0		-
 raw	
-=	cc	
->	13	0	3	up	new0		C
-name	0	4	C	cc	A~aa~00;B~bb~00	?;C~cc~00	?
-=	cc	-
-name	0	4	C	cc	A~aa~00;B~bb~00	?;C~cc~00	?
-=	cc	-
+=	bb	
+>	13	0	3	up	new0		B
+name	0	4	B	bb	A~aa~00	?;B~bb~00	?
+=	bb	-
+name	0	4	B	bb	A~aa~00	?;B~bb~00	?
+=	bb	-
 go
-=	.	cc
->	14	0	4	return	C	cc	-
-name	0	5	new2		A~aa~00;B~bb~00;C~cc~00	?;new2~~00	?;new2~~00
+=	.	bb
+>	14	0	4	return	B	bb	-
+name	0	5	new2		A~aa~00;B~bb~00	?;new2~~00	?;new2~~00
 =	.	-
-name	0	5	new2		A~aa~00;B~bb~00;C~cc~00	?;new2~~00	?;new2~~00
+name	0	5	new2		A~aa~00;B~bb~00	?;new2~~00	?;new2~~00
 =	.	-
 raw	.e
 =	.e	-
@@ -2951,9 +2951,9 @@ raw	.egg
 go
 =	.	egg
 >	18	0	5	return	new2	egg	-
-name	0	6	new3		A~aa~00;B~bb~00;C~cc~00;new2~egg~00	?;new3~~00	?;new3~~00
+name	0	6	new3		A~aa~00;B~bb~00;new2~egg~00	?;new3~~00	?;new3~~00
 =	.	-
-name	0	6	new3		A~aa~00;B~bb~00;C~cc~00;new0~milk~00;new2~egg~00	?;new3~~00	?;new3~~00
+name	0	6	new3		A~aa~00;B~bb~00;new2~egg~00	?;new3~~00	?;new3~~00
 =	.	-
 raw	.h
 =	.h	-
@@ -3034,9 +3034,9 @@ raw	.ha
 raw	.ham
 =	.ham	bb
 >	20	0	5	text	+0.5	ham	-
-name	0	5	new2		A~aa~00;B~bb~00;C~cc~00;new0~milk~00;new1~egg~00	?;new2~~00	?;new2~~00
+name	0	5	new2		A~aa~00;B~bb~00;new0~milk~00;new1~egg~00	?;new2~~00	?;new2~~00
 =	.ham	-
-name	0	5	new2		A~aa~00;B~bb~00;C~cc~00;new0~milk~00;new1~egg~00	?;new2~~00	?;new2~~00
+name	0	5	new2		A~aa~00;B~bb~00;new0~milk~00;new1~egg~00	?;new2~~00	?;new2~~00
 =	.ham	-
 case	Scheduled aa C|<<<<|egg|ham instant
 field
@@ -3097,7 +3097,7 @@ go
 >	11	0	4	return	new1	egg	-
 name	0	5	new2		A~aa~00;B~bb~00;new1~egg~00	?;new2~~00	?;new2~~00
 =	.	-
-name	0	5	new2		A~aa~00;B~bb~00;C~cc~00;new1~egg~00	?;new2~~00	?;new2~~00
+name	0	5	new2		A~aa~00;B~bb~00;new1~egg~00	?;new2~~00	?;new2~~00
 =	.	-
 raw	.h
 =	.h	-
@@ -3193,21 +3193,21 @@ go
 >	6	0	1	return	B	bbq	-
 name	0	2	new0		A~aa~00;B~bbq~00	?;new0~~00	?;new0~~00
 =	.	-
-name	0	2	new0		A~aa~00;C~cc~00;B~bbq~00	?;new0~~00	?;new0~~00
+name	0	2	new0		A~aa~00;B~bbq~00	?;new0~~00	?;new0~~00
 =	.	-
 raw	
 =	bbq	
 >	7	0	2	up	new0		B
-name	0	3	B	bbq	A~aa~00;C~cc~00	?;B~bbq~00	?
+name	0	3	B	bbq	A~aa~00	?;B~bbq~00	?
 =	bbq	-
-name	0	3	B	bbq	A~aa~00;C~cc~00	?;B~bbq~00	?
+name	0	3	B	bbq	A~aa~00	?;B~bbq~00	?
 =	bbq	-
 go
 =	.	bbq
 >	8	0	3	return	B	bbq	-
-name	0	4	new1		A~aa~00;C~cc~00;B~bbq~00	?;new1~~00	?;new1~~00
+name	0	4	new1		A~aa~00;B~bbq~00	?;new1~~00	?;new1~~00
 =	.	-
-name	0	4	new1		A~aa~00;C~cc~00;B~bbq~00	?;new1~~00	?;new1~~00
+name	0	4	new1		A~aa~00;B~bbq~00	?;new1~~00	?;new1~~00
 =	.	-
 raw	.e
 =	.e	-
@@ -3221,9 +3221,9 @@ raw	.egg
 go
 =	.	egg
 >	12	0	4	return	new1	egg	-
-name	0	5	new2		A~aa~00;C~cc~00;B~bbq~00;new1~egg~00	?;new2~~00	?;new2~~00
+name	0	5	new2		A~aa~00;B~bbq~00;new1~egg~00	?;new2~~00	?;new2~~00
 =	.	-
-name	0	5	new2		A~aa~00;C~cc~00;B~bbq~00;new1~egg~00	?;new2~~00	?;new2~~00
+name	0	5	new2		A~aa~00;B~bbq~00;new1~egg~00	?;new2~~00	?;new2~~00
 =	.	-
 raw	.h
 =	.h	-
@@ -3287,7 +3287,7 @@ raw	.ham
 >	13	0	3	text	+0.3	ham	-
 name	0	3	new1		A~aa~00;B~bbq~00;C~cc~00;new0~egg~00	?;new1~~00	?;new1~~00
 =	.ham	-
-name	0	3	new1		A~aa~00;C~cc~00;B~bbq~00;new0~egg~00	?;new1~~00	?;new1~~00
+name	0	3	new1		A~aa~00;B~bbq~00;new0~egg~00	?;new1~~00	?;new1~~00
 =	.ham	-
 case	Scheduled aa B|milk|<<<<<<x<|egg instant
 field
@@ -3324,14 +3324,14 @@ go
 >	7	0	1	return	new0	milk	-
 name	0	2	new1		A~aa~00;B~bb~00;new0~milk~00	?;new1~~00	?;new1~~00
 =	.	-
-name	0	2	new1		A~aa~00;B~bb~00;C~cc~00;new0~milk~00	?;new1~~00	?;new1~~00
+name	0	2	new1		A~aa~00;B~bb~00;new0~milk~00	?;new1~~00	?;new1~~00
 =	.	-
 raw	
 =	milk	
 >	8	0	2	up	new1		new0
-name	0	3	new0	milk	A~aa~00;B~bb~00;C~cc~00	?;new0~milk~00	?
+name	0	3	new0	milk	A~aa~00;B~bb~00	?;new0~milk~00	?
 =	milk	-
-name	0	3	new0	milk	A~aa~00;B~bb~00;C~cc~00	?;new0~milk~00	?
+name	0	3	new0	milk	A~aa~00;B~bb~00	?;new0~milk~00	?
 =	milk	-
 raw	mil
 =	mil	-
@@ -3346,24 +3346,24 @@ raw
 =	.	-
 >	12	0	3	text	new0		-
 raw	
-=	cc	
->	13	0	3	up	new0		C
-name	0	4	C	cc	A~aa~00;B~bb~00	?;C~cc~00	?
-=	cc	-
-name	0	4	C	cc	A~aa~00;B~bb~00	?;C~cc~00	?
-=	cc	-
-raw	ccx
-=	ccx	-
->	14	0	4	text	C	ccx	-
-raw	cc
-=	cc	-
->	15	0	4	text	C	cc	-
+=	bb	
+>	13	0	3	up	new0		B
+name	0	4	B	bb	A~aa~00	?;B~bb~00	?
+=	bb	-
+name	0	4	B	bb	A~aa~00	?;B~bb~00	?
+=	bb	-
+raw	bbx
+=	bbx	-
+>	14	0	4	text	B	bbx	-
+raw	bb
+=	bb	-
+>	15	0	4	text	B	bb	-
 go
-=	.	cc
->	16	0	4	return	C	cc	-
-name	0	5	new2		A~aa~00;B~bb~00;C~cc~00	?;new2~~00	?;new2~~00
+=	.	bb
+>	16	0	4	return	B	bb	-
+name	0	5	new2		A~aa~00;B~bb~00	?;new2~~00	?;new2~~00
 =	.	-
-name	0	5	new2		A~aa~00;B~bb~00;C~cc~00	?;new2~~00	?;new2~~00
+name	0	5	new2		A~aa~00;B~bb~00	?;new2~~00	?;new2~~00
 =	.	-
 raw	.e
 =	.e	-
@@ -3438,9 +3438,9 @@ raw	.eg
 raw	.egg
 =	.egg	bb
 >	18	0	4	text	+0.4	egg	-
-name	0	4	new1		A~aa~00;B~bb~00;C~cc~00;new0~milk~00	?;new1~~00	?;new1~~00
+name	0	4	new1		A~aa~00;B~bb~00;new0~milk~00	?;new1~~00	?;new1~~00
 =	.egg	-
-name	0	4	new1		A~aa~00;B~bb~00;C~cc~00;new0~milk~00	?;new1~~00	?;new1~~00
+name	0	4	new1		A~aa~00;B~bb~00;new0~milk~00	?;new1~~00	?;new1~~00
 =	.egg	-
 case	B|fi,|<<;z middle
 field
@@ -3602,5 +3602,5 @@ raw	.egg
 >	16	0	4	text	+0.4	egg	-
 name	0	4	new1		A~aa~00;B~bb~00;new0~milk~00	?;new1~~00	?;new1~~00
 =	.egg	-
-name	0	4	new1		A~aa~00;B~bb~00;C~cc~00;new0~milk~00	?;new1~~00	?;new1~~00
+name	0	4	new1		A~aa~00;B~bb~00;new0~milk~00	?;new1~~00	?;new1~~00
 =	.egg	-

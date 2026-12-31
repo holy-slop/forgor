@@ -99,6 +99,36 @@ describe('Today', () => {
   });
 });
 
+describe('items due at the same time', () => {
+  const due = '2026-12-15';
+  const parent = mk('p', { title: 'parent', sortOrder: 2 }); // undated: only its place counts
+  const tasks = [
+    at(L1, mk('z', { title: 'home last', due, sortOrder: 3 })),
+    at(L1, mk('s2', { title: 'second subtask', due, sortOrder: 9, parentUid: 'p' })),
+    at(L2, mk('w', { title: 'work', due, sortOrder: 1 })),
+    at(L1, mk('s1', { title: 'first subtask', due, sortOrder: 5, parentUid: 'p' })),
+    at(L1, parent),
+    at(L1, mk('a', { title: 'home first', due, sortOrder: 1 })),
+    at(L2, mk('t', { title: 'work at noon', due: '2026-12-15T11:00:00Z' })),
+    at(L1, mk('n', { title: 'home at noon', due: '2026-12-15T11:00:00Z' })),
+    at(L1, mk('e', { title: 'home yesterday', due: '2026-12-14', sortOrder: 99 })),
+  ];
+  const cards = [deck(2, due), deck(1, due)];
+  const home = ['home first', 'first subtask', 'second subtask', 'home last'];
+
+  it.each([['Today', todayList], ['Scheduled', scheduledList]] as const)(
+    '%s: by list, then as in the list, subtasks too, then cards as given; an earlier time still comes first', (_name, query) => {
+      const shown = (order: readonly ListTask[], lists?: string[]) =>
+        query(order, cards, CTX, lists).groups.flatMap((g) => g.items.map(label));
+      const expected = ['home yesterday', 'work', ...home, 'deck:2', 'deck:1', 'work at noon', 'home at noon'];
+      expect(shown(tasks, [L2, L1])).toEqual(expected);
+      expect(shown([...tasks].reverse(), [L2, L1])).toEqual(expected); // the store's order says nothing
+      // Without the lists' order: as they come. A list it doesn't name comes last.
+      expect(shown(tasks).slice(0, 6)).toEqual(['home yesterday', ...home, 'work']);
+      expect(shown(tasks, [L2]).slice(0, 6)).toEqual(['home yesterday', 'work', ...home]);
+    });
+});
+
 describe('Scheduled', () => {
   it('groups open dated items by day: overdue first, then today, tomorrow and later dates', () => {
     const tasks = [

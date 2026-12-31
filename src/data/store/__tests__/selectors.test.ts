@@ -27,6 +27,27 @@ describe('selectors', () => {
     expect(selectBoards(workspace.store.getState()).map((b) => b.title)).toEqual(['Open']);
   });
 
+  it('selectDueCards gives them by board, column and place in the column, whatever was changed last', async () => {
+    const due = '2026-02-01';
+    const { workspace, ids } = await makeWorkspace({
+      boards: [
+        { title: 'Zoo', columns: [{ title: 'Z', cards: [{ title: 'z', due }] }] },
+        { title: 'Art', columns: [{ title: 'Later', cards: [{ title: 'later', due }] }, { title: 'Now', cards: [{ title: 'one', due }, { title: 'two', due }] }] },
+      ],
+    });
+    workspace.store.transact((tx) => {
+      const put = (table: 'columns' | 'cards', id: string, order: number) => {
+        const row = tx.raw(table, id)!;
+        tx.put(table, id, { ...row.data, order } as never);
+      };
+      put('columns', ids.Later, 5);
+      put('columns', ids.Now, 1);
+      put('cards', ids.one, 7);
+      put('cards', ids.two, 3);
+    });
+    expect(selectDueCards(workspace.store.getState()).map((c) => c.title)).toEqual(['two', 'one', 'later', 'z']);
+  });
+
   it('selectListTasks keeps identity when only boards change', async () => {
     const { workspace } = await makeWorkspace({ lists: [{ name: 'A', tasks: [{ title: 'x' }] }] });
     const s1 = workspace.store.getState();
