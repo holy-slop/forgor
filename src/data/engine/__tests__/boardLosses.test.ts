@@ -159,6 +159,28 @@ it('offline during the check ends the pass and counts nothing', async () => {
   expect(deleted(h, remote)).toBe(false);
 });
 
+it('offline while the user’s own name is looked up for a shared board counts nothing either', async () => {
+  const { h, id, remote, move } = await start();
+  h.deck.share(remote, 'alex');
+  h.deckFaults.before = (req) => (req.path === '/cloud/user' ? new Error('fetch failed: java.net.UnknownHostException: x') : undefined);
+  move();
+  expect(await h.pass()).toContain('offline');
+  expect(syncOf(h, id)?.relocating?.attempts).toBeUndefined();
+  expect(deleted(h, remote)).toBe(false);
+  h.deckFaults.before = undefined;
+  await h.pass();
+  expect(conflicts(h)).toMatchObject(losing(['share:0:alex']));
+});
+
+it('more on the board since the question names it alone when its shares are the same', async () => {
+  const { h, remote, draft, move } = await start();
+  h.deck.share(remote, 'alex');
+  move(['share:0:alex']);
+  h.deck.tamper(draft, { attachments: 1 });
+  await h.pass();
+  expect(conflicts(h)).toMatchObject(losing([`attachment:${draft}:1`]));
+});
+
 it('a DELETE whose answer was lost is checked again before the next one', async () => {
   const { h, remote, todo, move } = await start();
   move([]);
@@ -197,7 +219,7 @@ it('a board shared with others asks before they lose it, also when it is shared 
   h.deck.share(remote, 'design', 1);
   await choose(h, conflicts(h)[0], 'delete');
   await h.pass();
-  expect(conflicts(h)).toMatchObject(losing(['share:1:design']));
+  expect(conflicts(h)).toMatchObject(losing(['share:0:alex', 'share:1:design'])); // all of them: the text counts them
   await choose(h, conflicts(h)[0], 'delete');
   await h.pass();
   expect(deleted(h, remote)).toBe(true);

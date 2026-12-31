@@ -196,7 +196,7 @@ export class DeckClient implements DeckApi {
 
   async listLosses(boardId: number): Promise<string[]> {
     const board = await this.rest<RawBoard>('GET', `/boards/${boardId}`);
-    const shares = isShared(board) ? boardShares(board, await this.currentUserId()) : [];
+    const shares = isShared(board) ? boardShares(board, await this.lookUpUserId()) : [];
     const active = await this.rest<unknown>('GET', `/boards/${boardId}/stacks`);
     return [...shares, ...boardLosses(active, await this.rest<unknown>('GET', `/boards/${boardId}/stacks/archived`))];
   }
@@ -298,6 +298,11 @@ export class DeckClient implements DeckApi {
 
   /** The signed-in user's id (to mark own comments); undefined when it cannot be read. */
   private currentUserId(): Promise<string | undefined> {
+    return this.lookUpUserId().catch(() => undefined);
+  }
+
+  /** The same, but rejects when the request fails: offline isn't an answer without a name. */
+  private lookUpUserId(): Promise<string | undefined> {
     // This lookup also follows successful comment writes. Resume only the lookup.
     this.userId ??= runInSession(this.session, () =>
       this.send({ api: 'ocs', method: 'GET', path: '/cloud/user' })).then(
@@ -307,9 +312,9 @@ export class DeckClient implements DeckApi {
         this.userId = undefined;
         return undefined;
       },
-      () => {
+      (error: unknown) => {
         this.userId = undefined; // try again next time
-        return undefined;
+        throw error;
       },
     );
     return this.userId;

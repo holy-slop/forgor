@@ -286,11 +286,13 @@ async function relocate<L extends { token?: string }>(ctx: EngineContext, mover:
   return 'next';
 }
 
-/** What the delete would delete that the user wasn't told, asked of the server now. */
+/** What the delete would delete that the user wasn't told, asked of the server now. When it is shared with more by now: with everyone, as they are counted. */
 async function untold<L extends { token?: string }>(ctx: EngineContext, mover: Mover<L>, id: string, listed: L): Promise<string[]> {
   const losses = (await mover.losses?.(listed)) ?? [];
   const told = new Set(rowOf(ctx, mover.kind, id)?.sync?.relocating?.told);
-  return losses.filter((key) => !told.has(key));
+  const isShare = (key: string) => key.startsWith('share:');
+  const more = losses.some((key) => isShare(key) && !told.has(key));
+  return losses.filter((key) => !told.has(key) || (more && isShare(key)));
 }
 
 /** Decision 8: the delete is marked sent, stored with `ctx.stored()` before the request. */
