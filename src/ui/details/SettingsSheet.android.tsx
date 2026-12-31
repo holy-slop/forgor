@@ -45,6 +45,8 @@ export function SettingsSheet({
   body?(head: ReactElement): ReactElement;
 }) {
   const field = useNativeState(name);
+  // Else a field that opens focused starts in front of its text.
+  const selection = useNativeState({ start: name.length, end: name.length });
   const { ids, draft, changed, update, accent, preview, off, save } = useSettingsDraft({
     name, color, icon, badge, badgeColor, saveDisabled, disabled: blocked, testIDs, onChange, onSave,
   });
@@ -57,7 +59,7 @@ export function SettingsSheet({
     <>
       <Column horizontalAlignment="center" verticalArrangement={{ spacedBy: 16 }} modifiers={[fillMaxWidth(), padding(0, 4, 0, 0)]}>
         {preview ? <Badge icon={preview} color={accent} size={80} glyphSize={44} /> : null}
-        <TextField value={field} autoFocus={autoFocus} singleLine enabled={!blocked} onValueChange={value => update({ name: value })}
+        <TextField value={field} selection={selection} autoFocus={autoFocus} singleLine enabled={!blocked} onValueChange={value => update({ name: value })}
           textStyle={{ textAlign: 'center', fontSize: 22, fontWeight: '600', color: colors.onSurface }}
           keyboardOptions={{ capitalization: 'none', imeAction: 'done' }}
           shape={Shape.RoundedCorner({ cornerRadii: FIELD_CORNERS })}

@@ -12,7 +12,7 @@ import { FormRow, FormSection } from '../../ui/components/Form';
 import { Glyph } from '../../ui/components/Glyph';
 import { ContainerLocation } from '../../ui/details/LocationRow';
 import { SettingsSheet } from '../../ui/details/SettingsSheet';
-import { DELETE_COLOR, ROW_SIDE_INSET, useColors } from '../../ui/theme';
+import { ROW_SIDE_INSET, useColors } from '../../ui/theme';
 import { displayColor } from './board';
 import { LabelForm } from './LabelForm';
 import { useBoardSettings, type BoardSettingsProps } from './useBoardSettings';
@@ -36,6 +36,7 @@ const sectionOf = (item: Item) => item.kind === 'column' ? 'columns' : undefined
  */
 export function BoardSettings(props: BoardSettingsProps) {
   const { session, onClose, alert } = props;
+  const { error } = useColors();
   const {
     board, columns, labels, archivable, accent, draft, setDraft, opened, page, setPage, main, setConfirm, question, saveColumn, dropColumn, save,
   } = useBoardSettings(props);
@@ -83,7 +84,7 @@ export function BoardSettings(props: BoardSettingsProps) {
           {archivable ? (
             <FormRow testID="archive-board" label="Archive Board" leading={<Glyph name="archivebox" />} onPress={() => setConfirm({ kind: 'Archive Board' })} />
           ) : null}
-          <FormRow testID="delete-board" label="Delete Board" role="destructive" leading={<Glyph name="trash" tint={DELETE_COLOR} />}
+          <FormRow testID="delete-board" label="Delete Board" role="destructive" leading={<Glyph name="trash" tint={error} />}
             onPress={() => setConfirm({ kind: 'Delete Board' })} />
         </FormSection>
         {/* It scrolls behind the navigation bar. */}
@@ -167,9 +168,10 @@ function Card({ top = false, bottom = false, children }: { top?: boolean; bottom
 function NamedRow({ title, testID: id, label, leading, onPress, remove }: {
   title: string; testID: string; label: string; leading?: ReactNode; onPress(): void; remove: { testID: string; onPress(): void };
 }) {
+  const { error } = useColors();
   return (
     <FormRow label={title} testID={id} accessibilityLabel={label} leading={leading} onPress={onPress}
-      trailing={<BarButton icon="trash" label={'Delete ' + title} testID={remove.testID} tint={DELETE_COLOR} onPress={remove.onPress} />} />
+      trailing={<BarButton icon="trash" label={'Delete ' + title} testID={remove.testID} tint={error} onPress={remove.onPress} />} />
   );
 }
 
