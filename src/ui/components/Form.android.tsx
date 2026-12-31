@@ -40,7 +40,7 @@ export function FormSection({ title, footer, testID: id, children }: { title?: s
  * check box, which TalkBack reads as such.
  */
 export function FormRow({
-  label, labelColor, leading, subtitle, subtitleColor, value, trailing, role, checked, control = 'checkbox', disabled = false, testID: id, accessibilityLabel, onPress,
+  label, labelColor, leading, subtitle, subtitleColor, value, trailing, role, checked, control = 'checkbox', disabled = false, testID: id, accessibilityLabel, accessibilityState, onPress,
 }: {
   label: string;
   labelColor?: string;
@@ -57,6 +57,8 @@ export function FormRow({
   testID?: string;
   /** What TalkBack says instead of the row's texts. */
   accessibilityLabel?: string;
+  /** What TalkBack adds to that: what the row only shows. It also says when this changes. For a row that is a button. */
+  accessibilityState?: string;
   onPress?(): void;
 }) {
   const form = useContext(FormContext);
@@ -64,7 +66,7 @@ export function FormRow({
   const off = disabled || form.disabled;
   const press: ModifierConfig[] = !onPress ? []
     : checked !== undefined ? [toggleable(checked, onPress, { role: control, enabled: !off })]
-      : [spoken({ button: true, disabled: off }), ...(off ? [] : [clickable(onPress)])];
+      : [spoken({ button: true, disabled: off, state: accessibilityState }), ...(off ? [] : [clickable(onPress)])];
   const text = (
     <>
       <Text color={role === 'destructive' ? error : labelColor ?? onSurface} style={{ typography: 'bodyLarge' }}

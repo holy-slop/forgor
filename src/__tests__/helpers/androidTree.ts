@@ -61,7 +61,7 @@ export const mockNativeTexts = () => ({
 
 type Root = ReturnType<typeof createRoot>;
 type Instance = ReturnType<Root['container']['queryAll']>[number];
-interface Modifier { $type: string; testID?: string; contentDescription?: string; enabled?: boolean; eventListener?(event: unknown): void }
+interface Modifier { $type: string; testID?: string; contentDescription?: string; state?: string; enabled?: boolean; eventListener?(event: unknown): void }
 
 const modifiersOf = (element: Instance): Modifier[] => Array.isArray(element.props.modifiers) ? element.props.modifiers : [];
 const idOf = (element: Instance): string | undefined =>
@@ -122,6 +122,18 @@ export function androidTree(root: Root) {
       return element.queryAll(i => i.type === 'TextView' && !!String(i.props.text ?? '').trim() && said.includes(String(i.props.text))
         && !silent.some(s => s === i || s.queryAll(inner => inner === i).length > 0)).map(i => `${said}: ${i.props.text}`);
     }),
+    /** What nobody hears: silenced texts that are neither in the name nor in the state of what they are in. */
+    saidNowhere: () => {
+      const words = (text: unknown) => String(text ?? '').replace(/…$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
+      const nodes = root.container.queryAll(i => typeof i.type === 'string');
+      const saidBy = (i: Instance) => modifiersOf(i).map(m => m.$type === 'semantics' ? m.contentDescription : m.$type === 'spoken' ? m.state : '').map(words).join(' ');
+      const isWithin = (inner: Instance, outer: Instance) => inner === outer || outer.queryAll(i => i === inner).length > 0;
+      return nodes.filter(i => i.type === 'TextView' && !!words(i.props.text)).flatMap(text => {
+        const silent = nodes.filter(i => modifiersOf(i).some(m => m.$type === 'unspoken') && isWithin(text, i));
+        if (!silent.length) return [];
+        return nodes.some(i => isWithin(text, i) && saidBy(i).includes(words(text.props.text))) ? [] : [String(text.props.text)];
+      });
+    },
     modifier: (id: string, type: string) => modifiersOf(get(id)).find(m => m.$type === type) as Record<string, unknown> | undefined,
     /** The very same array until the element is drawn again. */
     modifiersOf: (id: string) => get(id).props.modifiers as unknown,

@@ -20,7 +20,8 @@ export function SubtaskList({ subtasks, pending, onOpen, onAdd, accent }: Subtas
       <Column>
         {subtasks.map(({ uid, title, completed }) => (
           <FormRow key={uid} testID={`subtask-${uid}`} label={title || ' '} labelColor={completed ? onSurfaceVariant : undefined}
-            accessibilityLabel={`Open details of “${title}”`} onPress={() => { hear(); onOpen(uid); }}
+            accessibilityLabel={`Open details of “${title}”`} accessibilityState={completed ? 'Completed' : 'Not completed'}
+            onPress={() => { hear(); onOpen(uid); }}
             leading={<Glyph name={completed ? 'largecircle.fill.circle' : 'circle'} tint={completed ? accent : outline} />}
             trailing={<Glyph name="chevron.right" size={18} tint={onSurfaceVariant} />} />
         ))}

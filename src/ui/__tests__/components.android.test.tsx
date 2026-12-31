@@ -26,8 +26,10 @@ async function show(element: ReactElement) {
 }
 afterEach(async () => {
   const twice = screen.saidTwice();
+  const nowhere = screen.saidNowhere();
   await act(async () => root.unmount());
   expect(twice).toEqual([]);
+  expect(nowhere).toEqual([]);
 });
 
 // Compose throws on a colour it cannot read, and the store keeps '' for a list the server has no colour for.

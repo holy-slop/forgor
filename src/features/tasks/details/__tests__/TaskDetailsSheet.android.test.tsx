@@ -585,3 +585,11 @@ describe('a sync while the sheet is open', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
+
+test('TalkBack hears which subtasks are done', async () => {
+  await show([{ uid: 'milk', title: 'Milk' }, { uid: 'a', title: 'Compare', parentUid: 'milk', completed: true }, { uid: 'b', title: 'Buy', parentUid: 'milk' }]);
+  expect(screen.modifier('subtask-a', 'spoken')).toMatchObject({ button: true, state: 'Completed' });
+  expect(screen.modifier('subtask-b', 'spoken')).toMatchObject({ state: 'Not completed' });
+  expect(screen.saidTwice()).toEqual([]);
+  expect(screen.saidNowhere()).toEqual([]);
+});

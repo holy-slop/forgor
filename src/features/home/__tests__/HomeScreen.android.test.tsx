@@ -83,9 +83,11 @@ describe('the ⋮ menu', () => {
   test('TalkBack reads nothing twice, also in Edit mode', async () => {
     await show();
     expect(screen.saidTwice()).toEqual([]);
+    expect(screen.saidNowhere()).toEqual([]);
     await screen.press('home-menu');
     await screen.press('home-edit-start');
     expect(screen.saidTwice()).toEqual([]);
+    expect(screen.saidNowhere()).toEqual([]);
   });
 
   test('plain: New List, Group, Board and Smart List, then Edit', async () => {

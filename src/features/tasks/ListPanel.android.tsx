@@ -70,7 +70,8 @@ export function ListPanel(props: ListPanelProps) {
                     {due && isAllDay(due) ? <Hint>Leave Time off to keep individual reminder times.</Hint> : null}
                     {due ? null : (
                       <FormSection>
-                        <FormRow testID="clear-due" accessibilityLabel="Remove due dates and their repeats" labelColor={due === null ? undefined : accent}
+                        <FormRow testID="clear-due" accessibilityLabel="Remove due dates and their repeats"
+                          accessibilityState={due === null ? 'Will remove due dates and their repeats' : undefined} labelColor={due === null ? undefined : accent}
                           label={due === null ? 'Will remove due dates and their repeats' : 'Remove Due Dates and Their Repeats'}
                           onPress={() => setDue(null)} />
                       </FormSection>

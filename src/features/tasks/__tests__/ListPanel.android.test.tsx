@@ -179,8 +179,12 @@ describe('Date', () => {
     await show();
     await select('rent');
     await screen.press('bulk-date');
+    expect(screen.modifier('clear-due', 'spoken')?.state).toBeUndefined();
     await screen.press('clear-due');
     expect(texts()).toContain('Will remove due dates and their repeats');
+    // The list's button behind it, named "Finish selection".
+    expect(screen.saidNowhere()).toEqual(['Done']);
+    expect(screen.modifier('clear-due', 'spoken')).toMatchObject({ state: 'Will remove due dates and their repeats' });
     expect(tasks().rent.due).toBeDefined();
     await screen.press('panel-done');
     expect(tasks().rent.due).toBeUndefined();

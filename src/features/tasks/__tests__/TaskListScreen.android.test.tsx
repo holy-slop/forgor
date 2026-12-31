@@ -109,6 +109,7 @@ test('TalkBack reads no title twice', async () => {
   await show();
   expect(screen.spoken('title-trip')).toBe('Edit Plan trip');
   expect(screen.saidTwice()).toEqual([]);
+  expect(screen.saidNowhere()).toEqual([]);
 });
 
 describe('dragging', () => {
