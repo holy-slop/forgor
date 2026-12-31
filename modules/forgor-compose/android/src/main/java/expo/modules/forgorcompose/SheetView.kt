@@ -2,6 +2,7 @@ package expo.modules.forgorcompose
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -20,12 +21,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ComposableScope
@@ -126,9 +130,19 @@ class SheetView(context: Context, appContext: AppContext) : ExpoComposeView<Shee
       // Above the keyboard, but behind the navigation bar: what scrolls ends with room for it.
       contentWindowInsets = { WindowInsets.ime }
     ) {
+      FirstFocus()
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) DarkBarBehindButtons()
       // Before Material's own handler, which would leave the sheet shrunk after a refused gesture.
       BackHandler(enabled = props.handlesBack.value || props.blocked.value) { onBack(Unit) }
       Children(UIComposableScope())
     }
   }
+}
+
+/** Android 7 can't draw the system's buttons dark. The app's own window has this bar from React Native. */
+@Suppress("DEPRECATION")
+@Composable
+private fun DarkBarBehindButtons() {
+  val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
+  SideEffect { window.navigationBarColor = 0x801B1B1B.toInt() }
 }

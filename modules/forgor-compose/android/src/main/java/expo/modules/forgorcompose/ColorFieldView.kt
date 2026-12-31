@@ -93,6 +93,7 @@ class ColorFieldView(context: Context, appContext: AppContext) : ExpoComposeView
   override fun ComposableScope.Content() {
     val given = props.color.value.composeOrNull?.toArgb()
     if (given != null && isNews(given, props.heard.value, picked.color.toArgb(), sent)) picked = Hsv.of(given)
+    FirstFocus()
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
       Canvas(
         Modifier
