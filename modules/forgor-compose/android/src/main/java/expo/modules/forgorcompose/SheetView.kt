@@ -22,9 +22,13 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
@@ -103,6 +107,8 @@ class SheetView(context: Context, appContext: AppContext) : ExpoComposeView<Shee
     // Of the window below, whose field would otherwise bring its keyboard back afterwards.
     val focus = LocalFocusManager.current
     LaunchedEffect(Unit) { focus.clearFocus() }
+    var hasFocus by remember { mutableStateOf(false) }
+    var isFieldless by remember { mutableStateOf(false) }
     ModalBottomSheet(
       onDismissRequest = {
         // Material calls this once for the gesture and once for the animation.
@@ -111,6 +117,7 @@ class SheetView(context: Context, appContext: AppContext) : ExpoComposeView<Shee
       },
       modifier = Modifier
         .windowInsetsPadding(WindowInsets.statusBars)
+        .onFocusChanged { hasFocus = it.hasFocus }
         .pointerInput(Unit) {
           awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -128,9 +135,13 @@ class SheetView(context: Context, appContext: AppContext) : ExpoComposeView<Shee
       containerColor = props.containerColor.value.composeOrNull ?: BottomSheetDefaults.ContainerColor,
       contentColor = MaterialTheme.colorScheme.onSurface,
       // Above the keyboard, but behind the navigation bar: what scrolls ends with room for it.
-      contentWindowInsets = { WindowInsets.ime }
+      // Before Android 11 a window that opens while the keyboard closes may never hear that it is gone, and half
+      // the sheet would stay empty. The keyboard is only there for a field of the sheet.
+      contentWindowInsets = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R || (hasFocus && !isFieldless)) WindowInsets.ime else WindowInsets(0)
+      }
     ) {
-      FirstFocus()
+      FirstFocus { isFieldless = it }
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) DarkBarBehindButtons()
       // Before Material's own handler, which would leave the sheet shrunk after a refused gesture.
       BackHandler(enabled = props.handlesBack.value || props.blocked.value) { onBack(Unit) }

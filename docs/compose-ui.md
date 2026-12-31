@@ -13,7 +13,7 @@ These depend on something private, or on Material's sizes. Tests can't tell that
 - **`getStateId`** (`TitleField.tsx`, `AddField.tsx`): `@expo/ui` doesn't export how it passes a native state to a view, so we read `__expo_shared_object_id__` ourselves. Type a title, and add a tag.
 - **Material's clock** (`AROUND_DIAL` and `BELOW_DIAL` in `ClockFieldView.kt`): how much of it is not the dial. If that changes, the hand no longer follows the finger. Drag the hour and minute hands once.
 - **`SpokenFocus.kt`** finds the focused title through `RootForTest`, which Compose means for tests. With TalkBack on, open a title in a list and on a board: TalkBack has to read the field, not New Reminder or Back. Then Return on the keyboard on the screen: TalkBack has to stay on the key.
-- **`FirstFocus.kt` and the dark bar in `SheetView.kt`** rely on how a new window hands out the focus, and on the sheet's window being found. On API 24: a card's sheet opens without a keyboard, New List with one, the colour dialog without, and the white Back button is on a dark bar in all sheets. None of these three has an automated test.
+- **`FirstFocus.kt` and the dark bar in `SheetView.kt`** rely on how a new window hands out the focus, and on the sheet's window being found. On API 24: a card's sheet opens without a keyboard, New List with one, the colour dialog without, a card opened from a title that is being edited fills the whole sheet (try ten times), and the white Back button is on a dark bar in all sheets. None of these three has an automated test.
 - **Shorter ways** may exist by then: a sheet that can refuse to close, a list that reorders, `graphicsLayer` with an animated value.
 
 ## What `@expo/ui` lacks
