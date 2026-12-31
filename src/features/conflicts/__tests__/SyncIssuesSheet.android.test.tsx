@@ -194,30 +194,25 @@ describe('the same choices as on iOS', () => {
   });
 
   // Other kinds have no cause.
-  const reasonsOf = (kind: Conflict['kind']) => kind === 'readOnly' || kind === 'containerDeleteChanged' ? [undefined, ...CONFLICT_REASONS] : [undefined];
-  test.each(CONFLICT_KINDS)('for %s of every kind of item, whatever its cause', async kind => {
+  const cases = CONFLICT_KINDS.flatMap(kind => [undefined, ...kind === 'readOnly' || kind === 'containerDeleteChanged' ? CONFLICT_REASONS : []]
+    .map(reason => ({ kind, reason })));
+  test.each(cases)('for $kind of every kind of item, cause $reason', async ({ kind, reason }) => {
     // Every option any of them has, so that none can turn from red to plain or the other way round.
     const options = ['device', 'recreate', 'restore', 'post', 'accept', 'delete', 'keep', 'discard', 'retry', 'cancel', 'mine', 'cloud', 'unarchive', 'keepArchived']
       .map(id => ({ id, label: 'Do ' + id }));
-    const cases = CONFLICT_OBJECTS.flatMap(type => reasonsOf(kind).map(reason => ({ type, reason })));
-    const all = cases.map(({ type, reason }, i) => base('k' + i, {
+    const all = CONFLICT_OBJECTS.map((type, i) => base('k' + i, {
       kind, object: { type, key: 'k' + i, title: '', where: 'Work' }, detail: { reason, affected: ['New', ''], texts: ['One', 'Two'] },
       ...(kind === 'fields' ? { fields: url('https://a.example', 'https://b.example') } : { options }),
     }));
-    // In parts, as a sheet of all of them is slow to search.
-    for (let from = 0; from < all.length; from += 12) {
-      const part = all.slice(from, from + 12);
-      await show(fakeCenter(part));
-      for (const conflict of part) {
-        const row = androidRow(conflict.id);
-        expect(row).toEqual(await iosConflict(conflict));
-        expect(row.lines[0]).toBe('Untitled');
-        expect(row.header).toMatch(/ The cloud added New and Untitled\.$/);
-        expect(JSON.stringify(row)).not.toMatch(/undefined|iPhone/);
-        expect(row.items.filter(i => i.red).map(i => i.label)).toEqual(
-          conflict.kind === 'fields' ? [] : ['Do accept', 'Do delete', 'Do discard', 'Do keepArchived']);
-      }
-      await cleanUp.pop()!();
+    await show(fakeCenter(all));
+    for (const conflict of all) {
+      const row = androidRow(conflict.id);
+      expect(row).toEqual(await iosConflict(conflict));
+      expect(row.lines[0]).toBe('Untitled');
+      expect(row.header).toMatch(/ The cloud added New and Untitled\.$/);
+      expect(JSON.stringify(row)).not.toMatch(/undefined|iPhone/);
+      expect(row.items.filter(i => i.red).map(i => i.label)).toEqual(
+        kind === 'fields' ? [] : ['Do accept', 'Do delete', 'Do discard', 'Do keepArchived']);
     }
   });
 
