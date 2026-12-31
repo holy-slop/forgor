@@ -53,18 +53,25 @@ class AddLinesTest {
   }
 
   @Test
-  fun `two lines in one batch`() {
+  fun `each line of pasted text is one, and the field is empty again`() {
     type("a")
     edit("a\nb\nc")
-    // Of the rest it can't be told whether it was typed.
-    assertEquals(listOf("a", "bc"), added)
+    assertEquals(listOf("a", "b", "c"), added)
     assertEquals("", held)
+    edit("milk\r\n and eggs\n\n - ham\u2028")
+    assertEquals(listOf("milk", "and eggs", "- ham"), added.drop(3))
+    assertEquals("", held)
+    assertEquals(listOf(0, 1, 2, 3, 4, 5), events.filter { it.kind == "return" }.map { it.line })
   }
 
   @Test
-  fun `pasted text is one line`() {
-    edit("milk\n and eggs\n")
-    assertEquals(listOf("milk and eggs"), added)
+  fun `one pasted line with a line break is added, as with Return`() {
+    edit("milk\r\n")
+    assertEquals(listOf("milk"), added)
+    assertEquals("", held)
+    type("x")
+    edit("x\ny\n")
+    assertEquals(listOf("x", "y"), added.drop(1))
     assertEquals("", held)
   }
 

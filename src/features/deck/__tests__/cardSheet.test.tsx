@@ -283,6 +283,30 @@ test('a new tag name opens the New Tag page prefilled; the label joins the draft
   expect(session.card(id)!.labelIds).toEqual([created.id]);
 });
 
+test('several new tags at once get their New Tag pages one after another, each once', async () => {
+  const { session, id } = await setup();
+  const page = () => view.container.queryAll((i: Node) => i.type === 'Sheet').at(-1)!.props;
+  await act(async () => ['Fresh', 'Soon', 'fresh', 'Later'].forEach((name) => byType('Tags').onCreate(name)));
+  expect(byId('new-label-title').text.value).toBe('Fresh');
+  await press('create-card-label');
+  expect(page().isPresented).toBe(false);
+  // Until the last one is dealt with, the card's sheet stays.
+  await press('card-done');
+  expect(sheet().isPresented).toBe(true);
+  await act(async () => page().onDismiss());
+  expect(page().isPresented).toBe(true);
+  expect(byId('new-label-title').text.value).toBe('Soon');
+  await press('cancel-new-label');
+  await act(async () => page().onDismiss());
+  expect(byId('new-label-title').text.value).toBe('Later');
+  await press('create-card-label');
+  // The page still slides away.
+  await press('card-done');
+  expect(sheet().isPresented).toBe(false);
+  const { labels } = session.getSnapshot();
+  expect(session.card(id)!.labelIds.map((label) => labels.find((l) => l.id === label)!.title)).toEqual(['Fresh', 'Later']);
+});
+
 test('the description is written only on Done, against the text captured at open', async () => {
   const { workspace, session, id, writes } = await setup();
   const field = byType('Description');

@@ -35,6 +35,10 @@ A reorderable list, swipe actions, a navigation stack, a sheet that says when th
 - **Rule:** the field counts lines and numbers its events, and JavaScript replays them in order on the real rows. The rules are the comment on `TitleLines` (`TitleLines.kt`); `src/features/tasks/titleLines.ts` follows them. Change both, and the shared cases in `titleCases.txt` with them ([below](#what-jest-shows-and-what-it-doesnt)).
 - **`rowsAround`** (`src/features/tasks/rowsAround.ts`) tells the field which titles are above and below. Without it Backspace into the row above restarts the keyboard's connection.
 
+### Pasted lines
+
+Several lines come in one change of the text. `brokenText` (`BrokenText.kt`) compares it with the text before and so tells them from a Return. `TitleLines` then goes from row to row with them as if they had been typed very fast, so there is no event of their own: JavaScript gets one `return` for each line but the last, in one task, and makes all rows before anything is drawn.
+
 ### Changing a field's text from outside
 
 - **Symptom:** the next letters are lost, or autocorrect loses the word.

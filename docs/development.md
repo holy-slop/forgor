@@ -155,6 +155,7 @@ Device checks happen on the owner's iPhone: open Forgor in Expo Go on iOS 26+; i
 - Comment edit and delete, board and tag recolour, Move to column and the 401 flow were never covered by an automated or QA run.
 - Card descriptions: open several cards, one after another, and edit and close a description; tapping a description starts editing.
 - Typing cards on a large board (a long column in the Columns view): Return on the last card opens the next row as promptly as Return on a card in the middle. A change renders only the columns it touched (`sameEntryFor`, `BoardSession`'s column views).
+- **Pasting lines** (from Notes and from a web page): 3 lines into a new, a middle and the last title, in a list, in Today and on a board, and into Add Subtask and Add Tag. One row or tag per line, the caret behind the last line, and the keyboard stays. 50 lines: if the last row is far below the screen, the keyboard may close, but every line is there. Then with the text of a title selected, and in the middle of a word that autocorrect still underlines. Dictate two sentences with "new line" between them.
 - Accounts, locations and Sync Issues: see the checklists below.
 - Interop with tasks *created in the Nextcloud Tasks web app* is still proven only by fixtures modelled on the web's source. Pending on a real account: recurrence end dates ("ends on" day near midnight), whether the web still shows a repeat badge after the final occurrence, and tags containing an escaped comma.
 
@@ -163,7 +164,7 @@ Device checks happen on the owner's iPhone: open Forgor in Expo Go on iOS 26+; i
 Install the APK. Agents use the emulator instead, and never sign in to the real server. The emulator can't show, or not reliably:
 
 - **Touch.** Haptics when a drag starts and drops, how swiping and dragging feel, scrolling through a long list, dragging the hand of the clock.
-- **Typing** with the keyboard you use, right after opening a list: several rows with Return, Backspace into the row above, autocorrect and swipe typing. No letter goes missing or lands in another row.
+- **Typing** with the keyboard you use, right after opening a list: several rows with Return, Backspace into the row above, autocorrect and swipe typing. No letter goes missing or lands in another row. Also paste a few lines with the keyboard's own clipboard.
 - **TalkBack.** Rows, their actions, the edited title, sheets, menus, and a card's description with its links.
 - **Largest font size and dark mode**, also switched while a sheet is open: its draft stays.
 - **Back** closes, in this order: menu or dialog, swiped row, sheet (it asks if something was changed), screen, app.

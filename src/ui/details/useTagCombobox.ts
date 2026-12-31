@@ -4,7 +4,7 @@ import { addTag, findTag } from '../../model';
 
 export interface TagComboboxProps {
   applied: string[];
-  /** The tags as of the last event, when that is newer than what is drawn (Android). */
+  /** The tags as of the last event, when that is newer than what is drawn. */
   current?: () => string[];
   onChange: (tags: string[]) => void;
   options: (typed: string) => string[];

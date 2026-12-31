@@ -14,6 +14,7 @@ import { localDayOf, type VisibleRow } from '../../../model';
 import { CardTitles } from '../../deck/cardTitles';
 import { CardTitle, useCardEntry } from '../../deck/CardEntry';
 import { sectionsFor, type Pin, type Section } from '../../smart/sections';
+import { brokenText } from '../../../ui/lineEdit';
 import { useSmartRows } from '../../smart/useSmartRows';
 import { accountSourceOf, type AccountSource } from '../../sources';
 import { EditableTitle } from '../EditableTitle';
@@ -43,6 +44,11 @@ function backspace(text: string) {
   const last = characters(text).at(-1) ?? '';
   return text.slice(0, text.length - (/\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20E3/u.test(last) ? last : [...last].at(-1) ?? '').length);
 }
+
+/** Keys that put more than a letter in: a word with its Return, and pasted lines. */
+const PASTES: Record<string, string> = { '1': 'w\n', '2': 'k\n l\n', '3': '\nm\r\n\r\nn\no' };
+/** The same, typed. In a blank row the blank line that the paste starts with is none. */
+const asTyped = (keys: string) => keys.replaceAll('1', 'w|').replaceAll('2', 'k|l').replaceAll('3', '_m|n|o').replaceAll('|_', '|').replaceAll('_', '|');
 
 /** Written into titleCases.txt instead of a uid, which is another one every time. */
 let mockNames = new Map<string, string>();
@@ -189,6 +195,19 @@ class NativeField {
   private edited(raw: string): string | undefined {
     const typed = raw.replaceAll(ZWSP, '');
     if (!this.row) return raw === ZWSP ? undefined : this.held;
+    const broken = brokenText(this.text, typed);
+    if (broken) {
+      const lines = broken.lines.length > 1 ? broken.lines : [broken.joined, ''];
+      for (const line of lines.slice(0, -1)) {
+        if (this.row) this.row.title = line;
+        this.go();
+      }
+      if (broken.lines.length > 1) {
+        this.row!.title = lines.at(-1)!;
+        this.tell('text');
+      }
+      return this.held;
+    }
     if (raw === '' && this.text === '') return this.up(this.row);
     if (typed !== this.text) {
       this.row.title = typed;
@@ -266,8 +285,8 @@ class NativeField {
   key(key: string) {
     if (key === '|') return this.call(['go'], () => this.go());
     // "~": the keyboard corrects the last word.
-    const raw = key === '<' ? backspace(this.holds) : key === '~' ? this.holds.replace(/[^\s\u200B]+$/, 'fix') : this.holds + key;
-    this.call(['raw', raw.replace(ZWSP, '.')], () => {
+    const raw = key === '<' ? backspace(this.holds) : key === '~' ? this.holds.replace(/[^\s\u200B]+$/, 'fix') : this.holds + (PASTES[key] ?? key);
+    this.call(['raw', raw.replace(ZWSP, '.').replaceAll('\r', '\\r').replaceAll('\n', '\\n')], () => {
       this.holds = raw;
       return this.edited(raw);
     });
@@ -503,7 +522,7 @@ let edited = 0;
 
 /**
  * Types `keys` and gives the stored titles, a subtask's with a ">". A capital taps that row, `|` is Return,
- * `<` Backspace, `~` a correction by the keyboard, `+` the add button. A last `!` leaves the screen, a last
+ * `<` Backspace, `~` a correction by the keyboard, `+` the add button, and see `PASTES`. A last `!` leaves the screen, a last
  * `#` the app, before JavaScript hears of the keys it doesn't know yet. `-B` deletes that row, as a sync does,
  * and `,` lets JavaScript hear of the keys so far, and its answer reach the field only at a `;`.
  */
@@ -693,6 +712,21 @@ const CARDS: [what: string, keys: string, stored: string][] = [
   ['leaving the screen', 'Bz|egg|ham!', others('Parent', 'Sub', 'Betaz', 'Gamma', 'egg', 'ham')],
   ['leaving the app', 'Bz|egg|ham#', others('Parent', 'Sub', 'Betaz', 'Gamma', 'egg', 'ham')],
 ];
+/** Several lines at once: the same as those lines typed. */
+const PASTED: [what: string, keys: string, stored: string, options?: Options][] = [
+  ['behind a title', 'P2', others('Parentk', '>Sub', 'Beta', 'Gamma', 'l')],
+  ['in a subtask', 'S2', others('Parent', '>Subk', '>l', 'Beta', 'Gamma')],
+  ['in a new row, and on', 'B|2x|y', others('Parent', '>Sub', 'Beta', 'Gamma', 'k', 'lx', 'y')],
+  ['with blank lines', 'B3', others('Parent', '>Sub', 'Beta', 'Gamma', 'm', 'n', 'o')],
+  ['into a blank row', 'B|3', others('Parent', '>Sub', 'Beta', 'Gamma', 'm', 'n', 'o')],
+  ['two in a row', 'C32', others('Parent', '>Sub', 'Beta', 'Gamma', 'm', 'n', 'ok', 'l')],
+  ['a word with its Return', 'B12', others('Parent', '>Sub', 'Betaw', 'Gamma', 'k', 'l')],
+  ['back up through them', 'B3<<<<x', others('Parent', '>Sub', 'Beta', 'Gamma', 'mx', 'n')],
+  ['a tap right after', 'B3Cy', others('Parent', '>Sub', 'Beta', 'Gammay', 'm', 'n', 'o')],
+  ['leaving the screen', 'P3!', others('Parent', '>Sub', 'Beta', 'Gamma', 'm', 'n', 'o')],
+  ['leaving the app', 'P3#', others('Parent', '>Sub', 'Beta', 'Gamma', 'm', 'n', 'o')],
+  ['All: behind a parent', 'P3', others('Parent', '>Sub', 'Beta', 'Gamma', 'm', 'n', 'o'), { Screen: All }],
+];
 const optionsOf = ({ Screen, rows }: Options) => `${Screen ? Screen.name + ' ' : ''}${rows ? rows[0][1] + ' ' : ''}`;
 
 beforeEach(() => { mockTrace = []; });
@@ -711,6 +745,23 @@ describe('stores the same however late JavaScript is', () => {
     expect(await type(keys, 'stalled', options)).toBe(sorted);
     expect(unlike).toBe('');
     expect(ignored).toBe(0);
+  });
+
+  test.each(PASTED)('pasted lines, %s: %s', async (...[, keys, stored, options]: (typeof PASTED)[0]) => {
+    expect(await type(asTyped(keys), 'instant', options)).toBe(stored);
+    expect(await type(keys, 'instant', options)).toBe(stored);
+    expect(await type(keys, 'stalled', options)).toBe(stored);
+    expect(unlike).toBe('');
+    expect(leftovers).toEqual([]);
+  });
+
+  test.each([
+    ['P3', others('Parent', 'Sub', 'Beta', 'Gamma', 'm', 'n', 'o')],
+    ['P|2x', others('Parent', 'Sub', 'Beta', 'Gamma', 'k', 'lx')],
+    ['P3!', others('Parent', 'Sub', 'Beta', 'Gamma', 'm', 'n', 'o')],
+  ])('pasted lines on a board: %s', async (keys, stored) => {
+    for (const speed of ['instant', 'stalled'] as const) expect(await type(keys, speed, { Screen: Board, rows: COLUMNS })).toBe(stored);
+    expect(unlike).toBe('');
   });
 
   test.each(CARDS)('on a board, %s: %s', async (_what, keys, stored) => {
@@ -790,7 +841,7 @@ describe('stores the same however late JavaScript is', () => {
     let ignoring = 0;
     for (let i = 0; i < RUNS; i++) {
       let keys = 'PSTBC'[random(5)];
-      const letters = ['x', 'y', 't', '\u{1F389}', '~', '|', '|', '<', '<', '<', '<'];
+      const letters = ['x', 'y', 't', '\u{1F389}', '~', '|', '|', '<', '<', '<', '<', ...(process.env.TITLE_PASTES === '0' ? [] : ['1', '2', '3'])];
       for (let j = 3 + random(12); j > 0; j--) {
         // Not twice in a row: JavaScript hears of both at once here, and to the field a tap elsewhere and
         // back is none. So a title that it shows as emptied stays so, instead of coming back.
@@ -954,6 +1005,11 @@ test('TitleCasesTest.kt has the same cases', async () => {
       await type(keys, speed, options);
       lines.push(`case\t${optionsOf(options)}${keys} ${speed}`, ...mockTrace);
     }
+  }
+  for (const [, keys, , options = {}] of PASTED) {
+    mockTrace = [];
+    await type(keys, 'stalled', options);
+    lines.push(`case\t${optionsOf(options)}${keys} pasted`, ...mockTrace);
   }
   for (const [keys] of MIDDLE) {
     mockTrace = [];

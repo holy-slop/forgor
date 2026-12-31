@@ -23,7 +23,7 @@ export function TaskDetailsSheet({ env, target, onClose, onUnavailable }: TaskDe
 
 function Presentation({ env, target, onClose, onUnavailable }: TaskDetailsProps & { target: DetailsTarget }) {
   const {
-    presented, uid, chosen, lists, accent, locked, dirty, cancel, patch, nested, readOnly, draft, done, doneDisabled, formDisabled,
+    presented, uid, chosen, lists, accent, locked, dirty, cancel, patch, nested, readOnly, draft, latestDraft, done, doneDisabled, formDisabled,
     notice, tags, subtasks, openSubtask, chooseList,
   } = useTaskDetails({ env, target, onUnavailable });
   return (
@@ -89,6 +89,7 @@ function Presentation({ env, target, onClose, onUnavailable }: TaskDetailsProps 
             <TagCombobox
               testID="tag"
               applied={draft.tags}
+              current={() => latestDraft()?.tags ?? []}
               onChange={(tags) => patch({ tags })}
               placeholder="Add Tag"
               {...tags}
@@ -99,7 +100,7 @@ function Presentation({ env, target, onClose, onUnavailable }: TaskDetailsProps 
             pending={draft.newSubtasks}
             accent={accent}
             onOpen={openSubtask}
-            onAdd={(title) => patch({ newSubtasks: [...draft.newSubtasks, title] })}
+            onAdd={(title) => patch({ newSubtasks: [...(latestDraft()?.newSubtasks ?? []), title] })}
           />
           <ListPicker
             value={chosen}

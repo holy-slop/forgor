@@ -8,7 +8,7 @@ import {
   textFieldStyle,
   textInputAutocapitalization,
 } from '@expo/ui/swift-ui/modifiers';
-import { memo } from 'react';
+import { memo, useState } from 'react';
 
 import { useFieldState, useReturnKey, ZWSP } from '../../ui/returnKey';
 import { type EditableTitleProps, useEditableTitle } from './useEditableTitle';
@@ -29,9 +29,14 @@ export type { EditableTitleProps } from './useEditableTitle';
  */
 export const EditableTitle = memo(function EditableTitle(props: EditableTitleProps) {
   const { label, uid } = props;
-  const { text } = useFieldState(props.initialTitle === '' ? ZWSP : props.initialTitle);
-  const { attach, onLine, onFocusChange, focusAtEnd, suggestion } = useEditableTitle(props, text);
-  const onTextChange = useReturnKey(text, 'title', onLine);
+  const { text, before } = useFieldState(props.initialTitle === '' ? ZWSP : props.initialTitle);
+  // What JS writes is no edit of the user's.
+  const [title] = useState(() => ({
+    get value() { return text.value; },
+    set value(next: string) { text.value = before.value = next; },
+  }));
+  const { attach, onLine, onFocusChange, focusAtEnd, suggestion } = useEditableTitle(props, title);
+  const onTextChange = useReturnKey(text, 'title', onLine, undefined, before);
   return (
     <>
       <TextField

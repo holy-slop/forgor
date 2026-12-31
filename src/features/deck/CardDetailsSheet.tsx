@@ -62,8 +62,8 @@ function Presentation({ session, id, onClose, meta }: {
   session: BoardSession; id: string; onClose(): void; meta?: LocalMeta;
 }) {
   const {
-    closed, card, columns, labels, archivable, accent, draft, dirty, column, discussion, recentLabels, unsent, patch, close, done,
-    remove, removal, alert, newLabel, setNewLabel, addLabel,
+    closed, card, columns, labels, archivable, accent, draft, dirty, column, discussion, recentLabels, unsent, patch, close, cancel, done,
+    remove, removal, alert, newLabel, createLabel, closeNewLabel, nextLabel, addLabel, latestLabels,
   } = useCardDetails({ session, id, meta });
   const large = useWindowDimensions().fontScale >= 1.35;
 
@@ -82,7 +82,7 @@ function Presentation({ session, id, onClose, meta }: {
     <DetailsSheetFrame
       testIDPrefix="card"
       isPresented={!closed}
-      onCancel={close}
+      onCancel={cancel}
       onDone={done}
       onDismiss={onClose}
       dirty={dirty}
@@ -93,7 +93,7 @@ function Presentation({ session, id, onClose, meta }: {
           {newLabel === undefined && !removal.asking ? alert : null}
           {removal.alert}
           <NewLabelSheet name={newLabel} session={session} alert={alert}
-            onClose={() => setNewLabel(undefined)}
+            onClose={closeNewLabel} onDismiss={nextLabel}
             onCreated={addLabel} />
         </>
       )}>
@@ -137,9 +137,9 @@ function Presentation({ session, id, onClose, meta }: {
           <DueDatePicker value={cardDueToPicker(draft.due)} accent={accent}
             onChange={(due) => patch({ due: pickerToCardDue(due) })} />
           <CardLabels labels={labels} cards={columns.flatMap((c) => c.cards)} accent={accent}
-            applied={draft.labelIds} recent={recentLabels}
+            applied={draft.labelIds} current={latestLabels} recent={recentLabels}
             onChange={(labelIds) => patch({ labelIds })}
-            onCreate={setNewLabel} />
+            onCreate={createLabel} />
           {discussion ? (
             <Section>
               <Comments large={large} accent={accent} discussion={discussion} />

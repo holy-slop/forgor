@@ -53,16 +53,24 @@ internal class AddLines(private val now: () -> Long, private val report: (AddEve
 
   /** The user changed the field, which now holds [raw]. */
   fun edited(raw: String): String? {
-    if ('\n' !in raw) {
+    val broken = brokenText(text, raw)
+    if (broken == null) {
       type(raw)
       return null
     }
-    // A keyboard that sends Return as a newline, and what followed it in the same batch. In any other place
-    // the newlines are from pasted text, which is one line.
-    val next = if (text.isNotBlank() && raw.startsWith(text + "\n")) raw.substring(text.length + 1) else null
-    if (next == null) type(raw.replace("\n", ""), isTold = false)
-    done(Return.Newline)
-    return if (next.isNullOrEmpty()) text else edited(next) ?: next
+    // A keyboard that sends Return as a newline, and what followed it in the same batch: that is the next line.
+    val next = if (text.isNotBlank() && raw.startsWith(text)) raw.substring(text.length) else ""
+    val rest = BREAK.matchAt(next, 0)?.let { next.substring(it.value.length) }
+    if (rest != null && (brokenText("", rest)?.lines.orEmpty().size < 2)) {
+      done(Return.Newline)
+      return if (rest.isEmpty()) text else edited(rest) ?: rest
+    }
+    // Every other line is from pasted text. Each is added, and the field is empty again.
+    for (line in if (broken.lines.size > 1) broken.lines else listOf(broken.joined)) {
+      type(line, isTold = false)
+      done(Return.Newline)
+    }
+    return text
   }
 
   private fun type(typed: String, isTold: Boolean = true) {

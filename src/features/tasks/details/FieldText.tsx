@@ -1,6 +1,6 @@
-import { useReturnKey } from '../../../ui/returnKey';
+import { useFieldState, useReturnKey } from '../../../ui/returnKey';
 import { rowChrome } from '../../../ui/theme';
-import { TextField, type TextFieldRef, useNativeState } from '@expo/ui/swift-ui';
+import { TextField, type TextFieldRef } from '@expo/ui/swift-ui';
 import { useEffect, useRef } from 'react';
 import {
   accessibilityLabel,
@@ -15,7 +15,7 @@ import type { FieldTextProps } from './fieldProps';
 /**
  * A plain text field for the details sheet: no autocapitalisation (product decision), a
  * placeholder, optional multi-line. `onChange` receives every edit; `onSubmitText` (Return) the
- * current text, after which `clearOnSubmit` empties the field (add-a-tag, add-a-subtask rows).
+ * current text, after which `clearOnSubmit` empties the field (add-a-subtask row): once for each pasted line.
  */
 export function FieldText({
   testID,
@@ -30,16 +30,16 @@ export function FieldText({
   onChange,
   onSubmitText,
 }: FieldTextProps) {
-  const text = useNativeState(initial);
+  const { text, before } = useFieldState(initial);
   const field = useRef<TextFieldRef>(null);
   useEffect(() => {
     if (resetKey) field.current?.clear().catch(() => {});
   }, [resetKey]);
   // The worklet strips the newline (or empties the field) on the UI thread before it is drawn.
-  const onReturnText = useReturnKey(text, clearOnSubmit ? 'clear' : 'keep', (value, returned) => {
-    if (returned) onSubmitText?.(value.replace(/\n/g, ''));
+  const onReturnText = useReturnKey(text, clearOnSubmit ? 'clear' : 'keep', (value, returned, lines) => {
+    if (returned) (lines ?? [value.replace(/\n/g, '')]).forEach(line => onSubmitText?.(line));
     else onChange?.(value);
-  });
+  }, undefined, clearOnSubmit ? before : undefined);
   return (
     <TextField
       ref={field}

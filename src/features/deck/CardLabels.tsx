@@ -11,14 +11,15 @@ import { LabelForm, useLabelPage } from './LabelForm';
  * exact titles first, so labels that differ only in case keep their own ids). A new name goes to
  * `onCreate`, which opens the New Tag page (`NewLabelSheet`): a Deck label needs a colour first.
  */
-export function CardLabels({ labels, cards, applied, recent, accent, onChange, onCreate }: CardLabelsProps) {
+export function CardLabels({ labels, cards, applied, current = () => applied, recent, accent, onChange, onCreate }: CardLabelsProps) {
   const titles = labelTitles(labels, applied);
   return (
     <Section title="Tags">
       <TagCombobox
         testID="card-labels"
         applied={titles}
-        onChange={(next) => onChange(labelIdsOf(labels, next, applied))}
+        current={() => labelTitles(labels, current())}
+        onChange={(next) => onChange(labelIdsOf(labels, next, current()))}
         options={(typed) => labelOptions(labels, cards, titles, typed, recent)}
         known={labels.map((l) => l.title)}
         color={(title) => labelColorOf(labels, title) ?? accent}
@@ -35,10 +36,10 @@ export function CardLabels({ labels, cards, applied, recent, accent, onChange, o
  * `name` is set. Creating the label is a board change and happens at once on Done; `onCreated`
  * gets its id, for the card's draft.
  */
-export function NewLabelSheet({ name, session, onCreated, onClose, alert }: NewLabelProps) {
+export function NewLabelSheet({ name, session, onCreated, onClose, onDismiss, alert }: NewLabelProps) {
   const shown = useLabelPage(name);
   return (
-    <BottomSheet isPresented={name !== undefined} onIsPresentedChange={(open) => { if (!open) onClose(); }}>
+    <BottomSheet isPresented={name !== undefined} onIsPresentedChange={(open) => { if (!open) onClose(); }} onDismiss={onDismiss}>
       <LabelForm key={shown.seq} initial={shown.name} session={session} onClose={onClose}
         alert={name !== undefined ? alert : null}
         onDone={(id) => {

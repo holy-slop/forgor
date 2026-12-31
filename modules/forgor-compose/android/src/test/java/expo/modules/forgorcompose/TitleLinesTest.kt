@@ -110,12 +110,55 @@ class TitleLinesTest {
   }
 
   @Test
-  fun `a newline from a hardware keyboard or the clipboard is a Return and never part of the title`() {
+  fun `a newline from a hardware keyboard is a Return and never part of the title, wherever the caret is`() {
     val field = Field("Milk")
     field.type("\n")
     assertEquals(ZWSP, field.holds)
+    field.raw("oatmeal")
     field.raw("oat\nmeal")
-    assertEquals(listOf("0.0 return milk 'Milk'", "0.1 return +0.1 'oatmeal'"), field.take())
+    assertEquals(listOf("0.0 return milk 'Milk'", "0.1 text +0.1 'oatmeal'", "0.1 return +0.1 'oatmeal'"), field.take())
+  }
+
+  @Test
+  fun `each pasted line is a title, and the user ends up in the last one`() {
+    val field = Field("Milk")
+    field.raw("Milk, 2\n\n oat\r\nham\n")
+    assertEquals("ham", field.holds)
+    val told = listOf("0.0 return milk 'Milk, 2'", "0.1 return +0.1 'oat'")
+    assertEquals(told + "0.2 text +0.2 'ham'", field.take())
+    assertEquals(told + "0.2 text +0.2 'ham'", field.pending())
+    assertEquals("Milk, 2", field.lines.shown)
+    // Backspace goes on up through them, as through typed ones.
+    field.type("<<<<")
+    assertEquals("oat", field.holds)
+    field.name(0, 3, "oat", row("Milk, 2"), uid = "new")
+    assertEquals("oat", field.holds)
+  }
+
+  @Test
+  fun `pasted lines after the end of editing go nowhere`() {
+    val field = Field("Milk")
+    field.type("||")
+    field.take()
+    field.raw(ZWSP + "a\nb")
+    assertEquals(ZWSP, field.holds)
+    assertEquals(emptyList<String>(), field.take())
+  }
+
+  @Test
+  fun `a line break that a title has from elsewhere is not taken for a paste`() {
+    val field = Field("Milk\nBread")
+    field.raw("Milk\nBreads")
+    assertEquals(listOf("0.0 return milk\nbread 'MilkBreads'"), field.take())
+  }
+
+  @Test
+  fun `a word that comes with its Return`() {
+    val field = Field("Milk")
+    field.raw("Milk and\n")
+    field.raw(ZWSP + "oat\n")
+    assertEquals(ZWSP, field.holds)
+    assertEquals(listOf("0.0 return milk 'Milk and'", "0.1 return +0.1 'oat'"), field.take())
   }
 
   @Test

@@ -62,6 +62,8 @@ export function useTaskListScreen({ source, account, meta, sync, title, color }:
   const [icon, setIcon] = useState<string>();
   const { selection, setSelection, toggle } = useSelection();
   const [position, setPosition] = useState<DraftPosition>();
+  // The last new row's, for the next Return: of pasted lines, and on Android, more than one can come at once.
+  const placed = useRef<DraftPosition>(undefined);
   // Search this list: undefined while the bottom search field is closed. Bumping the key
   // remounts an open field, which focuses it again.
   const [search, setSearch] = useState<string>();
@@ -118,11 +120,15 @@ export function useTaskListScreen({ source, account, meta, sync, title, color }:
   const rowActions = {
     ...actions,
     submitTitle(uid: string, title: string, orAdd?: boolean) {
-      const order = sort === 'manual' ? undefined : latest.current.rows.map(keyExtractor);
+      let order = sort === 'manual' ? undefined : latest.current.rows.map(keyExtractor);
+      if (order && !order.includes(uid) && placed.current?.uid === uid && placed.current.order) {
+        const { after, order: before } = placed.current;
+        order = before.flatMap(id => id === after ? [id, uid] : [id]);
+      }
       const next = actions.submitTitle(uid, title, orAdd);
       const { tasks, editingUid } = source.getSnapshot().ui;
       if (title.trim() && editingUid && editingUid !== uid && tasks[editingUid]?.title === '')
-        setPosition({ uid: editingUid, after: uid, order });
+        setPosition(placed.current = { uid: editingUid, after: uid, order });
       return next;
     },
   };

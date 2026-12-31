@@ -3,7 +3,7 @@ import { useCallback, useRef, useState } from 'react';
 import { formatDue } from '../../ui/dateFormat';
 import { useEditingActivity } from '../../ui/editingActivity';
 import { writeText, type TextState } from '../../ui/lineEdit';
-import type { NativeField, TitleEditing } from './handoffTypes';
+import type { EditedRow, NativeField, TitleEditing } from './handoffTypes';
 import { parseDatePhrase } from './parseDatePhrase';
 import type { RowsAround } from './rowsAround';
 
@@ -18,8 +18,8 @@ export interface EditableTitleProps extends Partial<Pick<TitleEditing, 'blocked'
   onType?: () => void;
   /** Latest typed text per uid, kept in JS so a commit never depends on view lifetime. */
   drafts: Map<string, string>;
-  /** Return. Android needs the answer: without it, letters typed before the next row is there are lost. */
-  onSubmitTitle: TitleEditing['submitTitle'] | ((uid: string, title: string, orAdd?: boolean) => void);
+  /** Return. The answer is the next row: without it, what is typed or pasted for it already is lost. */
+  onSubmitTitle: ((uid: string, title: string, orAdd?: boolean) => EditedRow | undefined) | ((uid: string, title: string, orAdd?: boolean) => void);
   onBlurTitle: TitleEditing['blurTitle'];
   /** Called when this field actually became first responder. */
   onFocusTitle: TitleEditing['focusTitle'];
@@ -79,9 +79,31 @@ export function useEditableTitle({
     drafts.set(uid, '');
     onBackspaceEmpty(uid);
   };
+  /**
+   * iOS: several pasted lines, of which the field has the first. Each goes on to the next as Return would. The
+   * new rows between get no field, and the last one's starts with its line. Android's field does this itself.
+   */
+  const paste = (lines: string[]) => {
+    let row = uid;
+    let done = 0;
+    if (!blocked?.() && !removed.current) {
+      submitted.current = true;
+      for (; done < lines.length - 1; done++) {
+        drafts.set(row, lines[done]);
+        const next = onSubmitTitle(row, lines[done]);
+        if (!next || next.uid === row) break;
+        row = next.uid;
+      }
+    }
+    // Where no next row came, the rest stays here, on one line.
+    const rest = lines.slice(done).join(' ');
+    drafts.set(row, rest);
+    if (row === uid) writeText(text, undefined, rest);
+  };
   // Runs on the UI thread (see `useReturnKey`): the "\n" of Return is stripped and the zero-width
   // space put back in the same native update, so neither is ever drawn. Here we only decide.
-  const onLine = (value: string, submit: boolean) => {
+  const onLine = (value: string, submit: boolean, lines?: string[]) => {
+    if (lines) return paste(lines);
     if (blocked?.() || removed.current) return;
     const title = clean(value);
     if (submit) {
@@ -179,7 +201,7 @@ export function useEditableTitle({
 
   return {
     attach,
-    /** The field's new raw text, and whether it was a Return. */
+    /** The field's new raw text, whether it was a Return, and the lines if several were pasted. */
     onLine,
     onFocusChange,
     focusAtEnd,

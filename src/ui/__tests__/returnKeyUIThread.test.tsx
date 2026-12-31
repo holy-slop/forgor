@@ -25,15 +25,15 @@ afterEach(() => {
   runtime.__RUNTIME_KIND = saved;
 });
 
-function Probe(props: { text: { value: string }; onLine: (value: string, submit: boolean) => void }) {
-  return createElement('Probe', { fn: useReturnKey(props.text as never, 'title', props.onLine) });
+function Probe(props: { text: { value: string }; before?: { value: string }; onLine: (value: string, submit: boolean) => void }) {
+  return createElement('Probe', { fn: useReturnKey(props.text as never, 'title', props.onLine, undefined, props.before) });
 }
 
-async function setup(initial: string) {
+async function setup(initial: string, before?: { value: string }) {
   const text = { value: initial };
   const onLine = jest.fn();
   const root = createRoot();
-  await act(async () => root.render(<Probe text={text} onLine={onLine} />));
+  await act(async () => root.render(<Probe text={text} before={before} onLine={onLine} />));
   const fn: (value: string) => void = root.container.queryAll((i) => i.type === 'Probe')[0]!.props.fn;
   return { text, onLine, fn, root };
 }
@@ -72,5 +72,19 @@ test('on the React Native runtime the handler is called directly', async () => {
   fn('Alph');
   expect(onLine).toHaveBeenCalledWith('Alph', false);
   expect(mockScheduleOnRN).not.toHaveBeenCalled();
+  await act(async () => root.unmount());
+});
+
+test('on the UI runtime, pasted lines are taken apart there and reach JS via scheduleOnRN', async () => {
+  const before = { value: 'Alpha' };
+  const { text, onLine, fn, root } = await setup('Alpha', before);
+  runtime.__RUNTIME_KIND = 2;
+  text.value = 'Alpha\nBeta\nGamma';
+  fn(text.value);
+  expect(text.value).toBe('Alpha');
+  expect(before.value).toBe('Alpha');
+  expect(onLine).not.toHaveBeenCalled();
+  expect(mockScheduleOnRN.mock.calls[0].slice(1)).toEqual(['Alpha\nBeta\nGamma', true, ['Alpha', 'Beta', 'Gamma']]);
+  runtime.__RUNTIME_KIND = saved;
   await act(async () => root.unmount());
 });

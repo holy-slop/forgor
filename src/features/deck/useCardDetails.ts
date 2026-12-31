@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import type { LocalMeta } from '../../data/local';
 import type { BoardSession } from '../../data/store/boardSession';
+import { findTag } from '../../model';
 import { useWorkspace } from '../../ui/WorkspaceContext';
 import { displayColor } from './board';
 import { cardDraftOf, cardWrites, labelTitles, type CardDraft } from './details';
@@ -109,8 +110,28 @@ export function useCardDetails({ session, id, meta }: { session: BoardSession; i
     close();
   }
 
+  const isDirty = () => !missing && cardWrites(base, latest.current ?? draft).length > 0;
+  const addLabel = (labelId: string) => {
+    const { labelIds } = latest.current ?? {};
+    if (labelIds && !labelIds.includes(labelId)) patch({ labelIds: [...labelIds, labelId] });
+  };
+
+  // The new tag whose New Tag page is open, then those waiting for theirs. The next one may be typed before the
+  // first one's page is open, and several can be pasted at once. The sheet stays for them, also when Done or
+  // Cancel was tapped before Return was heard.
+  const newLabels = useRef<string[]>([]);
+
   return {
-    closed, columns, labels, archivable, unsent, recentLabels, patch, close, done, alert, removal,
+    closed, columns, labels, archivable, unsent, recentLabels, patch, close, alert, removal,
+    done() { if (!newLabels.current.length) done(); },
+    /** With changes this is a confirmed Discard, which goes for the new tags too. */
+    cancel() {
+      if (isDirty()) {
+        newLabels.current = [];
+        setNewLabel(undefined);
+        close();
+      } else if (!newLabels.current.length) close();
+    },
     /** The card as the board has it. */
     card,
     accent: displayColor(board.color),
@@ -120,15 +141,26 @@ export function useCardDetails({ session, id, meta }: { session: BoardSession; i
     /** The draft's label ids as of the last event, for an edit that builds on them. */
     latestLabels: () => latest.current?.labelIds ?? [],
     /** As of the last event, which may not have been drawn yet. */
-    isDirty: () => !missing && cardWrites(base, latest.current ?? draft).length > 0,
+    isDirty,
     column: draft && columns.find((c) => c.id === draft.columnId),
     /** Undefined: the board has no Comments section. */
     discussion: comments ? discussion : undefined,
     remove(action: Removal) { if (!exit.isClosed()) removal.ask(id, action); },
     /** The New Tag page's name, while it is open. */
-    newLabel, setNewLabel,
-    addLabel(labelId: string) {
-      if (latest.current) patch({ labelIds: [...latest.current.labelIds, labelId] });
+    newLabel, addLabel,
+    /** A new tag: it gets its New Tag page once those before it are done. */
+    createLabel(name: string) {
+      if (findTag(newLabels.current, name)) return;
+      newLabels.current.push(name);
+      if (newLabels.current.length === 1) setNewLabel(name);
+    },
+    closeNewLabel() {
+      newLabels.current.shift();
+      setNewLabel(undefined);
+    },
+    /** The page has gone: the next one. */
+    nextLabel() {
+      if (newLabels.current.length) setNewLabel(newLabels.current[0]);
     },
   };
 }

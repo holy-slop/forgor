@@ -45,6 +45,8 @@ internal data class TitleEvent(
  *   Backspace leads from there, from a new row made there, and from that one's place once it is left.
  * - Return goes to a new row, Backspace in a blank one to the row above, in the same callback. So whatever
  *   the keyboard sends next is already the next title. Each raises `line`.
+ * - Several pasted lines are the same: each is a title, with a Return behind it but for the last one. The user
+ *   ends up at the end of that one. ([brokenText] tells a paste from a Return.)
  * - An event names its row and gives the whole title. JavaScript stores it in that row or in none.
  * - Backspace into a row the field wasn't told of does nothing until JavaScript has answered. The user
  *   may not have noticed, so Return doesn't end editing then: an emptied title comes back and is followed
@@ -166,8 +168,11 @@ internal class TitleLines(private val now: () -> Long, private val report: (Titl
 
   /** The user changed the field, which now holds [raw]. */
   fun edited(raw: String): String? {
-    val typed = raw.filterNot { it == '\n' || it == ZWSP[0] }
-    if (raw.contains('\n')) return returned(Return.Newline, typed)
+    val plain = raw.filterNot { it == ZWSP[0] }
+    val broken = brokenText(text, plain)
+    if (row != null && broken != null && broken.lines.size > 1) return pasted(broken.lines)
+    val typed = (broken?.joined ?: plain).filterNot { it == '\n' }
+    if (broken != null || '\n' in raw) return returned(Return.Newline, typed)
     val row = row ?: return held.takeIf { raw != ZWSP }
     if (raw.isEmpty() && row.title.isEmpty()) return up(row)
     if (typed != row.title) {
@@ -175,6 +180,14 @@ internal class TitleLines(private val now: () -> Long, private val report: (Titl
       tell("text")
     }
     return if (raw.isEmpty()) held else null
+  }
+
+  /** Several lines at once: each goes on to the next as if the user had typed it and Return, only faster. */
+  private fun pasted(lines: List<String>): String {
+    for (line in lines.dropLast(1)) returned(Return.Newline, line)
+    row?.title = lines.last()
+    tell("text")
+    return held
   }
 
   /** Backspace in a blank row. */

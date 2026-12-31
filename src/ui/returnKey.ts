@@ -4,7 +4,12 @@ import type { SelectionState } from './lineEdit';
 
 export * from './lineEdit';
 
-/** The state of a text field. SwiftUI keeps the caret itself, so there is no `selection` to pass on. */
+/**
+ * The state of a text field, and what it held before the last edit (`useReturnKey`). SwiftUI keeps the caret
+ * itself, so there is no `selection` to pass on.
+ */
 export function useFieldState(initial: string) {
-  return { text: useNativeState(initial), selection: undefined as SelectionState | undefined };
+  const text = useNativeState(initial);
+  const before = useNativeState(initial);
+  return { text, before, selection: undefined as SelectionState | undefined };
 }

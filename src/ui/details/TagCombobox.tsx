@@ -1,4 +1,4 @@
-import { Button, HStack, ScrollView, Spacer, TextField, type TextFieldRef, useNativeState } from '@expo/ui/swift-ui';
+import { Button, HStack, ScrollView, Spacer, TextField, type TextFieldRef } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel,
   autocorrectionDisabled,
@@ -9,7 +9,7 @@ import {
 import { useRef } from 'react';
 
 import { TagPill } from '../components/TagPill';
-import { useReturnKey } from '../returnKey';
+import { useFieldState, useReturnKey } from '../returnKey';
 import { rowChrome, rowHitShape } from '../theme';
 import { useTagCombobox, type TagComboboxProps } from './useTagCombobox';
 
@@ -23,6 +23,7 @@ import { useTagCombobox, type TagComboboxProps } from './useTagCombobox';
  */
 export function TagCombobox({
   applied,
+  current = () => applied,
   onChange,
   options,
   color,
@@ -31,16 +32,16 @@ export function TagCombobox({
   known,
   testID,
 }: TagComboboxProps) {
-  const text = useNativeState('');
+  const { text, before } = useFieldState('');
   const field = useRef<TextFieldRef>(null);
-  const { shown, setTyped, setFocused, apply, submit } = useTagCombobox({ applied, onChange, options, onCreate, known }, {
+  const { shown, setTyped, setFocused, apply, submit } = useTagCombobox({ applied, current, onChange, options, onCreate, known }, {
     clear: () => { field.current?.clear().catch(() => {}); },
     blur: () => { field.current?.blur().catch(() => {}); },
   });
-  const onTextChange = useReturnKey(text, 'clear', (value, returned) => {
-    if (returned) submit(value.replace(/\n/g, ''));
+  const onTextChange = useReturnKey(text, 'clear', (value, returned, lines) => {
+    if (returned) (lines ?? [value.replace(/\n/g, '')]).forEach(submit);
     else setTyped(value);
-  });
+  }, undefined, before);
 
   return (
     <>
@@ -51,7 +52,7 @@ export function TagCombobox({
               <Button
                 key={tag}
                 testID={`${testID}-remove-${tag}`}
-                onPress={() => onChange(applied.filter((t) => t !== tag))}
+                onPress={() => onChange(current().filter((t) => t !== tag))}
                 modifiers={[buttonStyle('plain'), accessibilityLabel(`Remove ${tag}`)]}
               >
                 <TagPill tag={tag} color={color(tag)} />

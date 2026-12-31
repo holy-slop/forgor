@@ -9,7 +9,7 @@ import { createRetirement, RETIRE_FALLBACK_MS } from '../../ui/fieldRetirement';
 import { rowChrome } from '../../ui/theme';
 import { EditableTitle } from '../tasks/EditableTitle';
 import { InfoButton } from '../tasks/TaskRowControls';
-import type { NativeField } from '../tasks/useKeyboardHandoff';
+import type { EditedRow, NativeField } from '../tasks/handoffTypes';
 import { entryRows, entryStillVisible, insertCard, rowLeading, runLeading, type Field } from './board';
 import { CardLines } from './CardLines';
 import { LeadingControl, LeadingMark } from './RowLeading';
@@ -153,7 +153,8 @@ export function useCardEntry(session: BoardSession, options: {
         close();
         begin(fieldFor(card));
       },
-      finish(id: string, value: string, again: boolean) {
+      /** Saves the title and ends the entry; with `again` (Return) it goes on in a new row, the answer. */
+      finish(id: string, value: string, again: boolean): EditedRow | undefined {
         const current = active.current;
         if (!current || id !== current.uid) return;
         const text = value.trim();
@@ -176,8 +177,9 @@ export function useCardEntry(session: BoardSession, options: {
           const card = save(session, current.column, current, text);
           if (again && card !== undefined) {
             const index = session.cardsOf(current.column).findIndex(c => c.id === card);
-            handoff({ ...current, card }, draftAt(current.column, index + 1));
-            return;
+            const next = draftAt(current.column, index + 1);
+            handoff({ ...current, card }, next);
+            return { uid: next.uid, title: '' };
           }
         }
         end();

@@ -22,7 +22,7 @@ export function ListPanel(props: ListPanelProps) {
   const { panel, batch, accent } = props;
   const {
     lists, presented, close, title, done, destructive, count, locked, error, readOnly, doneDisabled, submit, dismissed,
-    due, setDue, tags, setTags, tagField, list, setList, refused, destination, settings,
+    due, setDue, tags, setTags, latestTags, tagField, list, setList, refused, destination, settings,
   } = useListPanel(props);
   return (
     <BottomSheet
@@ -80,6 +80,7 @@ export function ListPanel(props: ListPanelProps) {
                   <TagCombobox
                     testID="tag"
                     applied={tags}
+                    current={latestTags}
                     onChange={setTags}
                     placeholder="Add Tag"
                     {...tagField}

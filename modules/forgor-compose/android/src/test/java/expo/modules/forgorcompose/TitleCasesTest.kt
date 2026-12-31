@@ -41,7 +41,7 @@ class TitleCasesTest {
         "name" -> lines.name(words[1].toInt(), words[2].toInt(), words[3], words[4], rows(words[5]), rows(words[6]), rows(words[7]))
         "focus" -> null.also { lines.focused(true) }
         "go" -> lines.go()
-        else -> words[1].replace(".", ZWSP).let { holds = it; lines.edited(it) }
+        else -> words[1].replace(".", ZWSP).replace("\\r", "\r").replace("\\n", "\n").let { holds = it; lines.edited(it) }
       }?.let { holds = it }
       played += listOf("=", holds.replace(ZWSP, "."), lines.shown ?: "-").joinToString("\t")
       played += events

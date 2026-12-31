@@ -177,7 +177,9 @@ export function useKeyboardHandoff(controller: TitleSource, latest: LatestList, 
         if (isNew(uid)) title = knownTitle(uid, title);
         else commitDraft();
         drafts.delete(uid);
-        if (title.trim() !== '') setRetiring({ uid });
+        // A row between others that were pasted has no field: the one that has the focus goes on waiting.
+        const hasField = fields.has(uid);
+        if (title.trim() !== '') setRetiring(now => hasField || !now ? { uid } : now);
         endEdit('submitEdit', uid, title);
         return isKnown ? edited() : undefined;
       },

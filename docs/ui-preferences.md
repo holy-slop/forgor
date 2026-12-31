@@ -21,6 +21,7 @@ They describe iOS. Android follows them with Material's components; see [On Andr
 ## Keyboard
 
 - Like Reminders, without jitter or dips: Return on a non-empty row opens a new row below; Return on an empty row ends editing; Backspace on an empty row removes it and puts the caret at the end of the row above; leaving a list ends editing (the draft is saved, or discarded if blank). A list never reopens in edit mode.
+- Several lines pasted into a title become one reminder or card each, like in Reminders, and the keyboard stays for the last one.
 - Return never draws a newline (handled on the UI thread, see [Techniques that work](expo-ui.md#techniques-that-work)). The retiring field stays mounted until the new one has focus, and the caret is at the end before focus.
 
 ## Menus and settings

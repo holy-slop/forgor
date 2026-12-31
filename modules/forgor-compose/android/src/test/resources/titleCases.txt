@@ -3442,6 +3442,242 @@ name	0	4	new1		A~aa~00;B~bb~00;new0~milk~00	?;new1~~00	?;new1~~00
 =	.egg	-
 name	0	4	new1		A~aa~00;B~bb~00;new0~milk~00	?;new1~~00	?;new1~~00
 =	.egg	-
+case	P2 pasted
+field
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
+=	Parent	-
+raw	Parentk\n l\n
+=	l	Parentk
+>	2	0	0	return	P	Parentk	-
+>	3	0	1	text	+0.1	l	-
+name	0	1	new0		P~Parentk~00;S~Sub~11	P~Parentk~00;S~Sub~11;new0~~11	P~Parentk~00;S~Sub~11;new0~~11
+=	l	-
+case	S2 pasted
+field
+name	0	0	S	Sub	P~Parent~00	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
+=	Sub	-
+focus
+=	Sub	-
+>	1	0	0	focus	S	Sub	-
+name	0	0	S	Sub	P~Parent~00	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
+=	Sub	-
+raw	Subk\n l\n
+=	l	Subk
+>	2	0	0	return	S	Subk	-
+>	3	0	1	text	+0.1	l	-
+name	0	1	new0		P~Parent~00;S~Subk~11	P~Parent~00;S~Subk~11;new0~~11	P~Parent~00;S~Subk~11;new0~~11
+=	l	-
+case	B|2x|y pasted
+field
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
+=	Beta	-
+go
+=	.	Beta
+>	2	0	0	return	B	Beta	-
+raw	.k\n l\n
+=	l	Beta
+>	3	0	1	return	+0.1	k	-
+>	4	0	2	text	+0.2	l	-
+raw	lx
+=	lx	Beta
+>	5	0	2	text	+0.2	lx	-
+go
+=	.	Beta
+>	6	0	2	return	+0.2	lx	-
+raw	.y
+=	.y	Beta
+>	7	0	3	text	+0.3	y	-
+name	0	3	new2		P~Parent~00;S~Sub~11;B~Beta~11;new0~k~11;new1~lx~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~k~11;new1~lx~11;new2~~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~k~11;new1~lx~11;new2~~11
+=	.y	-
+case	B3 pasted
+field
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
+=	Beta	-
+raw	Beta\nm\r\n\r\nn\no
+=	o	Beta
+>	2	0	0	return	B	Beta	-
+>	3	0	1	return	+0.1	m	-
+>	4	0	2	return	+0.2	n	-
+>	5	0	3	text	+0.3	o	-
+name	0	3	new2		P~Parent~00;S~Sub~11;B~Beta~11;new0~m~11;new1~n~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~m~11;new1~n~11;new2~~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~m~11;new1~n~11;new2~~11
+=	o	-
+case	B|3 pasted
+field
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
+=	Beta	-
+go
+=	.	Beta
+>	2	0	0	return	B	Beta	-
+raw	.\nm\r\n\r\nn\no
+=	o	Beta
+>	3	0	1	return	+0.1	m	-
+>	4	0	2	return	+0.2	n	-
+>	5	0	3	text	+0.3	o	-
+name	0	3	new2		P~Parent~00;S~Sub~11;B~Beta~11;new0~m~11;new1~n~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~m~11;new1~n~11;new2~~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~m~11;new1~n~11;new2~~11
+=	o	-
+case	C32 pasted
+field
+name	0	0	C	Gamma	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11;C~Gamma~11	P~Parent~00;S~Sub~11;B~Beta~11;C~Gamma~11
+=	Gamma	-
+focus
+=	Gamma	-
+>	1	0	0	focus	C	Gamma	-
+name	0	0	C	Gamma	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11;C~Gamma~11	P~Parent~00;S~Sub~11;B~Beta~11;C~Gamma~11
+=	Gamma	-
+raw	Gamma\nm\r\n\r\nn\no
+=	o	Gamma
+>	2	0	0	return	C	Gamma	-
+>	3	0	1	return	+0.1	m	-
+>	4	0	2	return	+0.2	n	-
+>	5	0	3	text	+0.3	o	-
+raw	ok\n l\n
+=	l	Gamma
+>	6	0	3	return	+0.3	ok	-
+>	7	0	4	text	+0.4	l	-
+name	0	4	new3		?;S~Sub~11;B~Beta~11;C~Gamma~11;new0~m~11;new1~n~11;new2~ok~11	?;B~Beta~11;C~Gamma~11;new0~m~11;new1~n~11;new2~ok~11;new3~~11	?;B~Beta~11;C~Gamma~11;new0~m~11;new1~n~11;new2~ok~11;new3~~11
+=	l	-
+case	B12 pasted
+field
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
+=	Beta	-
+raw	Betaw\n
+=	.	Betaw
+>	2	0	0	return	B	Betaw	-
+raw	.k\n l\n
+=	l	Betaw
+>	3	0	1	return	+0.1	k	-
+>	4	0	2	text	+0.2	l	-
+name	0	2	new1		P~Parent~00;S~Sub~11;B~Betaw~11;new0~k~11	P~Parent~00;S~Sub~11;B~Betaw~11;new0~k~11;new1~~11	P~Parent~00;S~Sub~11;B~Betaw~11;new0~k~11;new1~~11
+=	l	-
+case	B3<<<<x pasted
+field
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
+=	Beta	-
+raw	Beta\nm\r\n\r\nn\no
+=	o	Beta
+>	2	0	0	return	B	Beta	-
+>	3	0	1	return	+0.1	m	-
+>	4	0	2	return	+0.2	n	-
+>	5	0	3	text	+0.3	o	-
+raw	
+=	.	Beta
+>	6	0	3	text	+0.3		-
+raw	
+=	n	Beta
+>	7	0	3	up	+0.3		+0.2
+raw	
+=	.	Beta
+>	8	0	4	text	+0.2		-
+raw	
+=	m	Beta
+>	9	0	4	up	+0.2		+0.1
+raw	mx
+=	mx	Beta
+>	10	0	5	text	+0.1	mx	-
+name	0	5	new0	m	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~m~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~m~11
+=	mx	-
+case	B3Cy pasted
+field
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
+=	Beta	-
+raw	Beta\nm\r\n\r\nn\no
+=	o	Beta
+>	2	0	0	return	B	Beta	-
+>	3	0	1	return	+0.1	m	-
+>	4	0	2	return	+0.2	n	-
+>	5	0	3	text	+0.3	o	-
+name	1	0	C	Gamma	P~Parent~00;S~Sub~11;B~Beta~11;new0~m~11;new1~n~11;new2~o~11	?;S~Sub~11;B~Beta~11;new0~m~11;new1~n~11;new2~o~11;C~Gamma~11	?;S~Sub~11;B~Beta~11;new0~m~11;new1~n~11;new2~o~11;C~Gamma~11
+=	Gamma	-
+>	6	0	3	moved	+0.3	o	-
+raw	Gammay
+=	Gammay	-
+>	7	1	0	text	C	Gammay	-
+case	P3! pasted
+field
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
+=	Parent	-
+raw	Parent\nm\r\n\r\nn\no
+=	o	Parent
+>	2	0	0	return	P	Parent	-
+>	3	0	1	return	+0.1	m	-
+>	4	0	2	return	+0.2	n	-
+>	5	0	3	text	+0.3	o	-
+case	P3# pasted
+field
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
+=	Parent	-
+raw	Parent\nm\r\n\r\nn\no
+=	o	Parent
+>	2	0	0	return	P	Parent	-
+>	3	0	1	return	+0.1	m	-
+>	4	0	2	return	+0.2	n	-
+>	5	0	3	text	+0.3	o	-
+case	All P3 pasted
+field
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+raw	Parent\nm\r\n\r\nn\no
+=	o	Parent
+>	2	0	0	return	P	Parent	-
+>	3	0	1	return	+0.1	m	-
+>	4	0	2	return	+0.2	n	-
+>	5	0	3	text	+0.3	o	-
+name	0	3	new2		P~Parent~10;S~Sub~11;new0~m~11;new1~n~11	P~Parent~10;S~Sub~11;new0~m~11;new1~n~11;new2~~11	P~Parent~10;S~Sub~11;new0~m~11;new1~n~11;new2~~11
+=	o	-
+name	0	3	new2		P~Parent~10;S~Sub~11;new0~m~11;new1~n~11	P~Parent~10;S~Sub~11;new0~m~11;new1~n~11;new2~~11	P~Parent~10;S~Sub~11;new0~m~11;new1~n~11;new2~~11
+=	o	-
 case	B|fi,|<<;z middle
 field
 name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
