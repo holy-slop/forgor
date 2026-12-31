@@ -130,6 +130,7 @@ jobs:
           signature="$("$tools/apksigner" verify --verbose --print-certs "$apk")"
           check certificate "$CERTIFICATE_SHA256" \
             "$(sed -n 's/.*certificate SHA-256 digest: //p' <<< "$signature" | sort -u)"
+          scripts/check-release-apk.sh "$apk"
           ls -l "$apk"
           echo "sha256=$(sha256sum "$apk" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
 

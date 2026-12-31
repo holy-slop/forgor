@@ -155,7 +155,7 @@ The release workflow sets the app version from the `vMAJOR.MINOR.PATCH` tag befo
 
 ### Android builds and signing
 
-The [Android workflow](../.github/workflows/release-android.yml) runs the Kotlin tests, builds `Forgor.apk` for the three ABIs, signs it with the release key and keeps it as a workflow artifact. It checks the APK's package, version, `versionCode`, ABIs and signing certificate, and a separate job without the signing secrets publishes that same file.
+The [Android workflow](../.github/workflows/release-android.yml) runs the Kotlin tests, builds `Forgor.apk` for the three ABIs, signs it with the release key and keeps it as a workflow artifact. It checks the APK's package, version, `versionCode`, ABIs and signing certificate, and that it holds no development tools and asks for no new permission ([`scripts/check-release-apk.sh`](../scripts/check-release-apk.sh)), and a separate job without the signing secrets publishes that same file.
 
 For a test build, choose **Run workflow** without a tag. GitHub offers this only once the workflow is on `main`; any branch can be chosen then. It is never published: download `Forgor.apk` from the run's page. The artifact is the APK itself, not a zip, which `gh run download` may not expect; `gh api repos/holy-slop/forgor/actions/artifacts/<id>/zip > Forgor.apk` gets the file.
 
