@@ -114,7 +114,10 @@ const hostOf = ({ hostname }: URL) => hostname.replace(/\.$/, '');
 const checkMoved = (server: string) => ({ url }: Response) => {
   const now = parse(url);
   if (now && hostOf(now) !== hostOf(new URL(server))) {
-    throw new LoginFlowError(`This server is now at ${now.host.replace(/\.(?=:|$)/, '')}. Enter that address.`);
+    const host = now.host.replace(/\.(?=:|$)/, '');
+    // Nextcloud can be in a folder of the server. Another page doesn't say in which.
+    const folder = /^(.*?)(?:\/index\.php)?\/login\/v2\/?$/.exec(now.pathname)?.[1] ?? '';
+    throw new LoginFlowError(`This server is now at ${host + folder}. Enter that address.`);
   }
 };
 

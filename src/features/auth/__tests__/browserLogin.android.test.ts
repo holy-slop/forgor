@@ -355,6 +355,19 @@ describe('addresses', () => {
       expect(browser.openBrowserAsync).not.toHaveBeenCalled();
     });
 
+    test.each([
+      ['https://www.example.com/nextcloud/index.php/login/v2', 'www.example.com/nextcloud'],
+      ['https://www.example.com:8443/a/b/login/v2/', 'www.example.com:8443/a/b'],
+      ['https://www.example.com/login/v2', 'www.example.com'],
+      // A page that says nothing about where Nextcloud is.
+      ['https://www.example.com/welcome', 'www.example.com'],
+    ])('to %s names %s', async (url, address) => {
+      start = () => from(url, answer(405, {}));
+      const seen = login('example.com');
+      await pass();
+      expect(seen).toEqual({ error: `This server is now at ${address}. Enter that address.` });
+    });
+
     test('also to a page that isn’t Nextcloud', async () => {
       start = () => from('https://www.example.com/', new Response('<html>', { status: 200 }));
       const seen = login('example.com');
