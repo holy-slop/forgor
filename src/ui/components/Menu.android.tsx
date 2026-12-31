@@ -1,5 +1,5 @@
 import { Box, DropdownMenu, DropdownMenuItem, HorizontalDivider, Text } from '@expo/ui/jetpack-compose';
-import { padding, semantics, testID, type ModifierConfig } from '@expo/ui/jetpack-compose/modifiers';
+import { padding, semantics, testID, width, type ModifierConfig } from '@expo/ui/jetpack-compose/modifiers';
 import { createContext, useContext, useId, useState, type ReactNode } from 'react';
 
 import { spoken } from '../../../modules/forgor-compose';
@@ -74,13 +74,16 @@ export function MenuItem({ label, icon, iconColor, testID: id, accessibilityLabe
   );
 }
 
+/** A menu is as wide as its widest text, up to the whole screen: a sentence has to wrap before that. */
+const HEADER_WIDTH = 280;
+
 /** What the items are about, above them. */
 export function MenuHeader({ children }: { children: string }) {
   const { path, level } = useContext(MenuContext);
   const { onSurfaceVariant } = useColors();
   if (path.length !== level) return null;
   return (
-    <Box modifiers={[padding(12, 8, 12, 8)]}>
+    <Box modifiers={[width(HEADER_WIDTH), padding(12, 8, 12, 8)]}>
       <Text color={onSurfaceVariant} style={{ typography: 'bodyMedium' }}>{children}</Text>
     </Box>
   );
