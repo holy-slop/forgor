@@ -12,10 +12,15 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
+
+# Two runs for one tag go one after the other, and none is stopped halfway through publishing.
+concurrency:
+  group: ${{ github.workflow }} ${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
-  release:
+  build:
     runs-on: macos-26-intel
     timeout-minutes: 45
     env:
@@ -131,11 +136,38 @@ jobs:
           print()
           PY
 
+      - uses: actions/upload-artifact@v7
+        with:
+          name: iphone-release
+          path: |
+            ${{ runner.temp }}/Forgor.ipa
+            ${{ runner.temp }}/altstore.json
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      # From the workflow's own commit: an older tag may not have the script.
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: iphone-release
+          path: ${{ runner.temp }}/release
+
       - name: Publish to GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          gh release create "$RELEASE_TAG" "$RUNNER_TEMP/Forgor.ipa" "$RUNNER_TEMP/altstore.json" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Forgor $RELEASE_TAG" \
-            --notes 'Unsigned build for iOS 26 or later. Import Forgor.ipa into SideStore to sign and install it.'
+          scripts/publish-release.sh "$RELEASE_TAG" latest \
+            "$RUNNER_TEMP/release/Forgor.ipa" "$RUNNER_TEMP/release/altstore.json"

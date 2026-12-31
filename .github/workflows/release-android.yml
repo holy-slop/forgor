@@ -1,25 +1,36 @@
-name: Build Android APK
-run-name: Build Android ${{ inputs.tag || github.ref_name }}
+name: Release Android APK
+run-name: ${{ (inputs.tag || github.event_name == 'push' && github.ref_type == 'tag') && 'Release' || 'Build' }} Android ${{ inputs.tag || github.ref_name }}
 
 on:
-  # Temporary: GitHub offers manual runs only for workflows on main. Goes before the merge.
   push:
+    # Temporary: GitHub offers manual runs only for workflows on main. Goes before the merge.
     branches: [android]
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing version tag to build; empty builds the selected branch
+        description: Existing version tag to build and publish; empty only builds the selected branch
         required: false
         type: string
 
 permissions:
   contents: read
 
+# Two runs for one tag go one after the other, and none is stopped halfway through publishing.
+concurrency:
+  group: ${{ github.workflow }} ${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    outputs:
+      tag: ${{ env.RELEASE_TAG }}
+      sha256: ${{ steps.check.outputs.sha256 }}
     env:
+      # Empty for a test build, which is never published.
+      RELEASE_TAG: ${{ inputs.tag || (github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name) || '' }}
       # The release key's certificate. It must never change: Android refuses an update signed with another key.
       CERTIFICATE_SHA256: d14c910339ec4d3f4bdcdced7fb3c3fb10c32f348ba83e9a48f94edf1d11d075
     steps:
@@ -41,6 +52,13 @@ jobs:
           ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
           persist-credentials: false
 
+      - name: Check that the source has the Android app
+        run: |
+          if [ ! -f plugins/withReleaseSigning.js ]; then
+            echo "::error::${RELEASE_TAG:-This branch} has no Android app; versions up to v0.1.1 are for iPhone only"
+            exit 1
+          fi
+
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
@@ -53,11 +71,9 @@ jobs:
 
       - run: npm ci
 
-      # Without a tag, the version in app.json counts. It is that of the last release, or at most the
-      # next one, so any later release can update such a build.
+      # Without a tag, the version in app.json counts. It is never above the last release, so that every
+      # later release can update such a build.
       - name: Set the app version
-        env:
-          RELEASE_TAG: ${{ inputs.tag }}
         run: npx tsx scripts/lib/releaseVersion.ts "${RELEASE_TAG:-v$(node -p "require('./app.json').expo.version")}"
 
       # FORGOR_KEYSTORE makes plugins/withReleaseSigning.js sign with our key. The file comes later.
@@ -94,6 +110,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/release.keystore"
 
       - name: Check the APK
+        id: check
         run: |
           apk="$RUNNER_TEMP/Forgor.apk"
           tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -name '[0-9]*' | sort -V | tail -n 1)"
@@ -114,9 +131,46 @@ jobs:
           check certificate "$CERTIFICATE_SHA256" \
             "$(sed -n 's/.*certificate SHA-256 digest: //p' <<< "$signature" | sort -u)"
           ls -l "$apk"
+          echo "sha256=$(sha256sum "$apk" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v7
         with:
+          name: Forgor.apk
           path: ${{ runner.temp }}/Forgor.apk
           archive: false
           if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: build
+    if: needs.build.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      # From the workflow's own commit: an older tag may not have the script.
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      # An APK is a zip file; it must stay one.
+      - uses: actions/download-artifact@v8
+        with:
+          name: Forgor.apk
+          path: ${{ runner.temp }}/release
+          skip-decompress: true
+
+      - name: Check that this is the APK the build job checked
+        env:
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: sha256sum --check --strict <<< "$SHA256  $RUNNER_TEMP/release/Forgor.apk"
+
+      # Never latest: AltStore reads its source from the latest release, and only the iPhone workflow adds that.
+      - name: Publish to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+        run: scripts/publish-release.sh "$RELEASE_TAG" not-latest "$RUNNER_TEMP/release/Forgor.apk"

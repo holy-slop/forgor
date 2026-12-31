@@ -84,11 +84,18 @@ Run the leak check before pushing. It scans committed changes against local `ori
 
 GitHub Actions only builds releases. Nothing runs Jest, tsc or lint on a push, so run the [checks](#checks) locally. CI never sees Nextcloud credentials.
 
-### iPhone releases
+### Releasing
 
-Pushing a version tag such as `v0.1.0` runs the [iOS release workflow](../.github/workflows/release-ios.yml). It builds Forgor for an iPhone on a GitHub-hosted Mac and publishes `Forgor.ipa` to the matching GitHub Release. The workflow needs no Apple signing credentials.
+Push a version tag such as `v0.2.0`, with minor and patch below 1000. The [iOS](../.github/workflows/release-ios.yml) and [Android](../.github/workflows/release-android.yml) workflows then build it at the same time and add their files to one GitHub Release: `Forgor.ipa` with `altstore.json`, and `Forgor.apk`. Don't create the release yourself: GitHub would mark it latest before `altstore.json` is there, and the AltStore source would stop working until it is. Edit the notes afterwards; a later run keeps them.
 
-To retry a failed release with the latest workflow, select **Run workflow** from `main` and enter the existing version tag. The workflow checks out the tagged source.
+- **One release.** Both use `scripts/publish-release.sh`. Whichever comes first creates the release, not as the latest. Only the iPhone workflow marks it latest, after its upload, because AltStore reads `altstore.json` from the latest release. It doesn't if a higher version is latest already, so building an older tag again never takes AltStore back.
+- **If one half fails**, the other is published all the same. Without the iPhone half, the previous release stays the latest. Open the failed run and choose **Re-run failed jobs**; if only publishing failed, that doesn't build again. To use a newer version of the workflow instead, choose **Run workflow** from `main` and enter the tag: it builds the tagged source, but publishes with the script from `main`. Files already in the release are replaced. If replacing them fails halfway in the latest release, AltStore's source is missing until the retry succeeds.
+- **Drafts and prereleases.** The files are added to one that exists for the tag, with a warning, and the rest is up to you. Publish it, or mark it latest, only once `altstore.json` is in it.
+- **Older tags.** Versions up to v0.1.1 have no Android app; the Android workflow says so and stops.
+
+### iPhone builds
+
+The iOS workflow builds Forgor for an iPhone on a GitHub-hosted Mac. It needs no Apple signing credentials.
 
 In AltStore Classic or SideStore, open **Sources**, tap **+**, and paste the Forgor source URL. Install Forgor from the source on iOS 26 or later. You can also import the IPA directly into SideStore. With a free Apple Account, refresh the signing every seven days. The build bundles the app code and assets, so it launches without Metro. [Forgor source URL](https://github.com/holy-slop/forgor/releases/latest/download/altstore.json)
 
@@ -96,11 +103,13 @@ The release workflow sets the app version from the `vMAJOR.MINOR.PATCH` tag befo
 
 ### Android builds and signing
 
-The [Android workflow](../.github/workflows/release-android.yml) runs the Kotlin tests, builds `Forgor.apk` for the three ABIs, signs it with the release key and keeps it as a workflow artifact. For now it runs on every push to `android`; from `main` it can be run by hand, for an existing tag or without one. It doesn't publish anything yet. Before the upload it checks the APK's package, version, `versionCode`, ABIs and signing certificate.
+The [Android workflow](../.github/workflows/release-android.yml) runs the Kotlin tests, builds `Forgor.apk` for the three ABIs, signs it with the release key and keeps it as a workflow artifact. It checks the APK's package, version, `versionCode`, ABIs and signing certificate, and a separate job without the signing secrets publishes that same file.
+
+For a test build, choose **Run workflow** without a tag; for now, every push to `android` makes one too. It is never published: download `Forgor.apk` from the run's page.
 
 - **The key** is in `~/.config/forgor-android/` on the development machine; the README there says what each file is. It must be backed up: Android refuses an update signed with another key, so users would have to uninstall and lose what isn't synced. The workflow reads it from the repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`, and fails if one is missing. The certificate's SHA-256 in the workflow is public.
 - **How it signs.** With `FORGOR_KEYSTORE` set during prebuild, `plugins/withReleaseSigning.js` makes Gradle's release build use that key, and Gradle takes the file and passwords from the environment. Without it, as in local builds, release builds use the debug key. Android won't install one over the other; uninstall first.
-- **`versionCode`** is `major * 1,000,000 + minor * 1,000 + patch`, set from the tag by `scripts/lib/releaseVersion.ts`. A build without a tag takes the version in `app.json` instead. Keep that at the last release or the next one, never beyond, so that every later release can update such a build.
+- **`versionCode`** is `major * 1,000,000 + minor * 1,000 + patch`, set from the tag by `scripts/lib/releaseVersion.ts`. A test build takes the version in `app.json` instead, which releases don't change. Never raise that above the last release, so that every later release can update a test build. The other way round, Android refuses a test build over a newer release; you would have to uninstall and lose what isn't synced, so try test builds on the emulator or a spare device.
 
 ## Checking on a phone
 
