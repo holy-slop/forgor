@@ -20,11 +20,17 @@ shift 2
 
 release() { gh release "$@" --repo "$GITHUB_REPOSITORY"; }
 
-# If creating fails for any reason but the other workflow being faster, the upload finds no release and fails.
-release view "$tag" >/dev/null 2>&1 ||
+# Creates it only when GitHub says there is none: any other failure of `view` says nothing about the release.
+if ! answer="$(release view "$tag" --json tagName 2>&1)"; then
+  if [[ $answer != *'release not found'* ]]; then
+    printf '%s\n' "$answer" >&2
+    exit 1
+  fi
+  # If creating fails for any reason but the other workflow being faster, the upload finds no release and fails.
   release create "$tag" --verify-tag --latest=false --title "Forgor $tag" \
-    --notes 'iPhone (iOS 26 or later): import Forgor.ipa into SideStore or AltStore. Android (7 or later): install Forgor.apk.' ||
-  echo 'Could not create the release; the other workflow may have been faster.'
+      --notes 'iPhone (iOS 26 or later): import Forgor.ipa into SideStore or AltStore. Android (7 or later): install Forgor.apk.' ||
+    echo 'Could not create the release; the other workflow may have been faster.'
+fi
 
 release upload "$tag" "$@" --clobber
 

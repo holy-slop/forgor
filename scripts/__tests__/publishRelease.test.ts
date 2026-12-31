@@ -81,13 +81,13 @@ function publish(...args: string[]) {
     PATH: `${bin}${delimiter}${process.env.PATH}`,
     GITHUB_REPOSITORY: REPO,
   };
-  const { status, stdout } = spawnSync(SCRIPT, args, { env, encoding: 'utf8' });
+  const { status, stdout, stderr } = spawnSync(SCRIPT, args, { env, encoding: 'utf8' });
   const calls: string[][] = readFileSync(join(bin, 'calls.jsonl'), 'utf8')
     .split('\n')
     .filter(Boolean)
     .map((line) => JSON.parse(line));
   const state: State = JSON.parse(readFileSync(join(bin, 'state.json'), 'utf8'));
-  return { status, stdout, calls, commands: calls.map((call) => call[1]), state };
+  return { status, stdout, stderr, calls, commands: calls.map((call) => call[1]), state };
 }
 const publishIos = (tag: string) => publish(tag, 'latest', IPA, SOURCE);
 const publishAndroid = (tag: string) => publish(tag, 'not-latest', APK);
@@ -123,6 +123,15 @@ describe('publish-release.sh', () => {
     expect(status).toBe(0);
     expect(commands).toContain('create');
     expect(state.releases['v1.0.0']).toEqual({ notes: 'from the other workflow', assets: ['Forgor.apk'] });
+  });
+
+  it('stops with the reason when it cannot tell whether the release exists', () => {
+    setState({ releases: { 'v1.0.0': v1 }, latest: 'v1.0.0', fail: ['view'] });
+    const { status, stderr, commands, state } = publishIos('v1.1.0');
+    expect(status).not.toBe(0);
+    expect(stderr).toContain('HTTP 502');
+    expect(commands).toEqual(['view']);
+    expect(state.releases).toEqual({ 'v1.0.0': v1 });
   });
 
   it('replaces the files of an existing release and keeps its notes', () => {

@@ -86,10 +86,16 @@ GitHub Actions only builds releases. Nothing runs Jest, tsc or lint on a push, s
 
 ### Releasing
 
-Push a version tag such as `v0.2.0`, with minor and patch below 1000. The [iOS](../.github/workflows/release-ios.yml) and [Android](../.github/workflows/release-android.yml) workflows then build it at the same time and add their files to one GitHub Release: `Forgor.ipa` with `altstore.json`, and `Forgor.apk`. Don't create the release yourself: GitHub would mark it latest before `altstore.json` is there, and the AltStore source would stop working until it is. Edit the notes afterwards; a later run keeps them.
+Release one version at a time, and tag a commit on `main`, because the workflows run as they are in the tagged commit:
+
+1. On an up-to-date `main`, run the [checks](#checks), `scripts/leak-check.sh` included.
+2. `git tag v0.2.0`, then `git push origin v0.2.0`. Minor and patch must stay below 1000.
+3. Wait for both workflows (`gh run list`), then confirm on GitHub that the release has its three files, `Forgor.ipa`, `altstore.json` and `Forgor.apk`, that it carries the **Latest** badge, and that the [source URL](https://github.com/holy-slop/forgor/releases/latest/download/altstore.json) opens and names the new version.
+
+The [iOS](../.github/workflows/release-ios.yml) and [Android](../.github/workflows/release-android.yml) workflows build the tag at the same time and add their files to one GitHub Release: `Forgor.ipa` with `altstore.json`, and `Forgor.apk`. Don't create the release yourself: GitHub would mark it latest before `altstore.json` is there, and the AltStore source would stop working until it is. Edit the notes afterwards; a later run keeps them.
 
 - **One release.** Both use `scripts/publish-release.sh`. Whichever comes first creates the release, not as the latest. Only the iPhone workflow marks it latest, after its upload, because AltStore reads `altstore.json` from the latest release. It doesn't if a higher version is latest already, so building an older tag again never takes AltStore back.
-- **If one half fails**, the other is published all the same. Without the iPhone half, the previous release stays the latest. Open the failed run and choose **Re-run failed jobs**; if only publishing failed, that doesn't build again. To use a newer version of the workflow instead, choose **Run workflow** from `main` and enter the tag: it builds the tagged source, but publishes with the script from `main`. Files already in the release are replaced. If replacing them fails halfway in the latest release, AltStore's source is missing until the retry succeeds.
+- **If one half fails**, the other is published all the same. Without the iPhone half, the previous release stays the latest. Open the failed run and choose **Re-run failed jobs**; if only publishing failed, that doesn't build again. To use a newer version of the workflow instead, choose **Run workflow** from `main` and enter the tag: it builds the tagged source, but publishes with the script from `main`. Files already in the release are replaced. Don't re-run a finished iPhone workflow without need: in the latest release `altstore.json` is deleted before the new one is uploaded, so AltStore's source is missing for a moment, or until a retry if the upload fails.
 - **Drafts and prereleases.** The files are added to one that exists for the tag, with a warning, and the rest is up to you. Publish it, or mark it latest, only once `altstore.json` is in it.
 - **Older tags.** Versions up to v0.1.1 have no Android app; the Android workflow says so and stops.
 
