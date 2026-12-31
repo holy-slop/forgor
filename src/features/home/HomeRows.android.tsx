@@ -74,8 +74,9 @@ export function Heading({ children }: { children: string }) {
   );
 }
 
-export function Row({ title, icon, color, count, id, action, indent, expanded, edit: opensEditor, editing, inactive, glyphSize }: {
-  title: string; icon: string; color?: string; count?: number; id: string; action: () => void;
+export function Row({ title, icon, color, count, status, id, action, indent, expanded, edit: opensEditor, editing, inactive, glyphSize }: {
+  /** `status`: shown at the end, also in Edit mode (what the row waits for). */
+  title: string; icon: string; color?: string; count?: number; status?: string; id: string; action: () => void;
   indent?: boolean; expanded?: boolean; edit?: boolean; inactive?: boolean; glyphSize?: number;
   editing: boolean;
 }) {
@@ -92,6 +93,7 @@ export function Row({ title, icon, color, count, id, action, indent, expanded, e
       ]}>
         <Badge icon={icon} color={color} glyphSize={glyphSize} />
         <Text color={onSurface} style={{ typography: 'bodyLarge' }} modifiers={[weight(1)]}>{title}</Text>
+        {status ? <Text color={onSurfaceVariant} style={{ typography: 'bodyMedium' }}>{status}</Text> : null}
         {count !== undefined && !editing ? <Text color={onSurfaceVariant} style={{ typography: 'bodyMedium' }}>{String(count)}</Text> : null}
         {folds ? <Glyph name={expanded ? 'chevron.up' : 'chevron.down'} size={20} tint={onSurfaceVariant} /> : null}
       </ComposeRow>

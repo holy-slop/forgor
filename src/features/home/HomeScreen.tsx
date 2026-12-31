@@ -1,9 +1,9 @@
 import {
   BottomSheet, Button, Divider, List, Menu, Section, SwipeActions,
-  Toolbar, ToolbarItem, ZStack, useNativeState,
+  Toolbar, ToolbarItem, VStack, ZStack, useNativeState,
 } from '@expo/ui/swift-ui';
 import {
-  accessibilityLabel, environment, font, navigationTitle, refreshable, searchable,
+  accessibilityLabel, disabled, environment, font, interactiveDismissDisabled, navigationTitle, refreshable, searchable,
   textInputAutocapitalization,
 } from '@expo/ui/swift-ui/modifiers';
 import { SmartEditor } from '../smart/SmartEditor';
@@ -35,7 +35,7 @@ export type { HomeServices } from './useHome';
 export function HomeScreen({ services, navigate, active, issues, faults, nextcloud, log }: HomeScreenProps) {
   const {
     home, rows, visible, lists, boards, tags, labels, account, refresh, reload, editing, setEditing, collapsed, toggleGroup,
-    editor, setEditor, open, sheetError, deletion, setDeletion, creating, setCreating, boardSettings, setBoardSettings,
+    editor, closeEditor, isChecking, waiting, open, sheetError, deletion, setDeletion, creating, setCreating, boardSettings, setBoardSettings,
     tagSettings, setTagSettings, editTag, details, setDetails, notice, setNotice, accountSheet, setAccountSheet,
     accountNotice, setAccountNotice, signInAgain, query, setQuery, sheetShown, closeSheets, confirmDeletion, saveEditor,
     removeEditor, editorTargetOf, deleteBoard, drop,
@@ -111,6 +111,7 @@ export function HomeScreen({ services, navigate, active, issues, faults, nextclo
                       const group = row.kind === 'group' ? row.group : undefined;
                       const list = row.kind === 'list' ? row.list : undefined;
                       const target = editorTargetOf(row);
+                      const deleting = isChecking(target);
                       const expanded = group ? !collapsed.includes(group.id) : undefined;
                       const title = row.kind === 'group' ? row.group.name : row.list.name;
                       const id = (group ? 'group-' : 'list-') + i;
@@ -118,7 +119,7 @@ export function HomeScreen({ services, navigate, active, issues, faults, nextclo
                         <Row {...rowLayout} key={row.key} id={id} title={title} count={row.count} edit={editing}
                           icon={group ? 'folder.fill' : list?.icon || 'list.bullet'} color={list?.color}
                           expanded={expanded} indent={row.kind === 'list' && !!row.parent}
-                          inactive={editing && list?.readOnly}
+                          inactive={editing && (list?.readOnly || deleting)} status={deleting ? 'Checking…' : undefined}
                           action={() => {
                             if (editing) open(target);
                             else if (group) toggleGroup(group.id);
@@ -131,7 +132,7 @@ export function HomeScreen({ services, navigate, active, issues, faults, nextclo
                           {content}
                           <SwipeActions.Actions allowsFullSwipe={false}>
                             <Button role="destructive" label="Delete" testID={'delete-' + id}
-                              modifiers={[accessibilityLabel('Delete ' + title)]} onPress={() => setDeletion(target)} />
+                              modifiers={[accessibilityLabel('Delete ' + title), disabled(deleting)]} onPress={() => setDeletion(target)} />
                           </SwipeActions.Actions>
                         </SwipeActions>
                       );
@@ -184,9 +185,11 @@ export function HomeScreen({ services, navigate, active, issues, faults, nextclo
               onRename={to => editTag(tagSettings.tag, to)} onDelete={() => editTag(tagSettings.tag, null)}
               onClose={() => setTagSettings(undefined)} />
           ) : editor ? (
-            <HomeEditor editor={editor} lists={lists} blocked={false} error={sheetError}
-              close={() => setEditor(undefined)} save={saveEditor}
-              remove={removeEditor} />
+            <VStack modifiers={[interactiveDismissDisabled(waiting)]}>
+              <HomeEditor editor={editor} lists={lists} blocked={false} waiting={waiting} error={sheetError}
+                close={closeEditor} save={saveEditor}
+                remove={removeEditor} />
+            </VStack>
           ) : null}
         </BottomSheet>
         {resultDelete.alert}

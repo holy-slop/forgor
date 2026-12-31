@@ -12,11 +12,16 @@ export interface HomeEditorProps {
   editor: Editor; lists: readonly TaskList[]; close: () => void;
   /** `blocked`: a save is running (the smart list editor). */
   save: (draft: Draft) => void; remove?: () => void; blocked: boolean; error: string;
+  /** Delete List runs, asking its server first what else it holds: the page is off and can't be closed. */
+  waiting?: boolean;
 }
 
 /** What deleting a list or group does, for the question before it. */
 export const deleteMessage = (kind: string) =>
   kind === 'List' ? 'All reminders in this list will be deleted.' : 'The lists and their reminders will stay.';
+
+/** The label of the destructive row. */
+export const deleteLabel = (kind: string, waiting: boolean) => (waiting ? 'Checking…' : 'Delete ' + kind);
 
 function unchanged(opened: NonNullable<Draft['initial']>, draft: Draft, members: readonly string[]) {
   return draft.name === opened.name && sameColor(draft.color, opened.color) && (draft.icon || '') === (opened.icon || '')

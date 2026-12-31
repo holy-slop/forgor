@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 
 import type { AccountConnection } from '../../data/account/connection';
 import type { DemoFaults } from '../../data/demo';
@@ -42,7 +42,16 @@ export function useHomeScreen({ services, active, nextcloud, log }: Pick<HomeScr
   const labels = useBoardLabels();
   const [editing, setEditing] = useState(false);
   const [collapsed, setCollapsed] = useState<string[]>([]);
-  const [editor, setEditor] = useState<Editor>();
+  const [editor, showEditor] = useState<Editor>();
+  /** The open settings page as of the last event: what a save or delete that ends later may close. */
+  const opened = useRef<Editor>(undefined);
+  const setEditor = (target: Editor | undefined) => {
+    opened.current = target;
+    showEditor(target);
+  };
+  /** The lists being deleted: their server is asked first what else they hold, which can take seconds. */
+  const [checking, setChecking] = useState<readonly string[]>([]);
+  const inCheck = useRef(new Set<string>());
   const [boardSettings, setBoardSettings] = useState<BoardSession>();
   const [deletion, setDeletion] = useState<Editor>();
   // Why the open settings sheet could not save or delete.
@@ -74,11 +83,33 @@ export function useHomeScreen({ services, active, nextcloud, log }: Pick<HomeScr
     setSheetError('');
     setEditor(target);
   }
-  /** Closes the settings sheet, or keeps it open with why it failed. */
-  function finish(failure: string | undefined) {
-    if (failure) setSheetError(failure);
+  /** Closes the settings page `target`, or keeps it open with why it failed. Another page is open by now: it stays, and the failure is told by itself. */
+  function finish(target: Editor, failure: string | undefined) {
+    if (opened.current !== target) {
+      if (failure) setNotice(failure);
+    } else if (failure) setSheetError(failure);
     else setEditor(undefined);
   }
+  const listIdOf = (target: Editor | undefined) => (target?.kind === 'List' ? target.item?.id : undefined);
+  const isChecking = (target: Editor | undefined) => checking.includes(listIdOf(target) ?? '');
+  /** Deletes a list or group; a list counts as `checking` until `then` hears why it couldn't, if so. */
+  function deleteItem(target: Editor, then: (failure: string | undefined) => void) {
+    const id = listIdOf(target);
+    if (id !== undefined) {
+      if (inCheck.current.has(id)) return;
+      inCheck.current.add(id);
+      setChecking([...inCheck.current]);
+    }
+    void remove(target).then((failure) => {
+      if (id !== undefined) {
+        inCheck.current.delete(id);
+        setChecking([...inCheck.current]);
+      }
+      then(failure);
+    });
+  }
+  const waiting = isChecking(editor);
+  const closeEditor = () => { if (!inCheck.current.has(listIdOf(opened.current) ?? '')) setEditor(undefined); };
   const tags = useMemo(() => myTags(home.tags, labels), [home.tags, labels]);
   const visible = useMemo(() => rows.filter(r => editing || r.kind === 'group' || !r.parent || !collapsed.includes(r.parent)),
     [rows, editing, collapsed]);
@@ -86,14 +117,16 @@ export function useHomeScreen({ services, active, nextcloud, log }: Pick<HomeScr
   return {
     home, rows, visible, lists, boards, tags, labels, account, refresh, reload,
     editing, setEditing, collapsed, query, setQuery,
-    editor, setEditor, open, sheetError, deletion, setDeletion, creating, setCreating,
+    editor, closeEditor, open, isChecking,
+    /** The open page's list is being deleted: nothing in the page works, or closes it. */
+    waiting, sheetError, deletion, setDeletion, creating, setCreating,
     boardSettings, setBoardSettings, tagSettings, setTagSettings, editTag, details, setDetails,
     notice, setNotice, accountSheet, setAccountSheet, accountNotice, setAccountNotice, signInAgain,
     sheetShown: !!editor || creating || !!boardSettings || !!tagSettings || accountSheet,
-    closeSheets() { setEditor(undefined); setCreating(false); setBoardSettings(undefined); setTagSettings(undefined); setAccountSheet(false); },
-    confirmDeletion() { if (deletion) void remove(deletion).then(setNotice); setDeletion(undefined); },
-    saveEditor(draft: Draft) { if (editor) void save(editor, draft).then(finish); },
-    removeEditor() { if (editor) void remove(editor).then(finish); },
+    closeSheets() { closeEditor(); setCreating(false); setBoardSettings(undefined); setTagSettings(undefined); setAccountSheet(false); },
+    confirmDeletion() { if (deletion) deleteItem(deletion, setNotice); setDeletion(undefined); },
+    saveEditor(draft: Draft) { if (editor) void save(editor, draft).then((failure) => finish(editor, failure)); },
+    removeEditor() { if (editor) deleteItem(editor, (failure) => finish(editor, failure)); },
     editorTargetOf(row: typeof rows[number]): Editor {
       return row.kind === 'group' ? { kind: 'Group', item: row.group } : { kind: 'List', item: row.list };
     },

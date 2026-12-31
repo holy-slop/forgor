@@ -6,7 +6,7 @@ import { Badge } from '../../ui/components/Badge';
 import { ContainerLocation } from '../../ui/details/LocationRow';
 import { SettingsSheet } from '../../ui/details/SettingsSheet';
 import { DEFAULT_LIST_COLOR, rowChrome, rowHitShape } from '../../ui/theme';
-import { deleteMessage, useHomeEditor, type HomeEditorProps } from './useHomeEditor';
+import { deleteLabel, deleteMessage, useHomeEditor, type HomeEditorProps } from './useHomeEditor';
 
 export function ConfirmDelete({ kind, visible, setVisible, confirm, children }: {
   kind: string; visible: boolean; setVisible: (value: boolean) => void; confirm: () => void; children: ReactNode;
@@ -33,14 +33,14 @@ export function ConfirmDelete({ kind, visible, setVisible, confirm, children }: 
  * a smart list's filters, a list's Location (while a lists backend is connected), and Delete List
  * or Delete Group as the destructive row.
  */
-export function HomeEditor({ editor, lists, close, save, remove, blocked, error, smart }: HomeEditorProps) {
+export function HomeEditor({ editor, lists, close, save, remove, blocked, waiting = false, error, smart }: HomeEditorProps) {
   const { kind, item } = editor;
   const { noun, creating, initial, icon, color, listIds, submit, toggleMember } = useHomeEditor({ editor, smart, save, close });
   const [confirm, setConfirm] = useState(false);
   return (
     <SettingsSheet title={creating ? 'New ' + noun : noun + ' Settings'} name={initial ?? ''} color={color} icon={icon}
       badge={kind === 'Group' ? 'folder.fill' : 'rectangle.stack.fill'} placeholder={noun + ' Name'} autoFocus={creating}
-      disabled={blocked} error={error || undefined} onCancel={close}
+      disabled={blocked || waiting} cancelDisabled={waiting} error={error || undefined} onCancel={close}
       onSave={submit}>
       {smart?.filters ? <Section>{smart.filters}</Section> : null}
       {kind === 'Group' && !smart ? (
@@ -67,9 +67,9 @@ export function HomeEditor({ editor, lists, close, save, remove, blocked, error,
         <Section>
           <ConfirmDelete kind={kind} visible={confirm} setVisible={setConfirm} confirm={remove}>
             <Button role="destructive" testID="settings-delete" onPress={() => setConfirm(true)}
-              modifiers={[...rowChrome(10), buttonStyle('plain'), foregroundStyle('red'), accessibilityLabel('Delete ' + kind)]}>
+              modifiers={[...rowChrome(10), buttonStyle('plain'), foregroundStyle('red'), accessibilityLabel(deleteLabel(kind, waiting))]}>
               <Text modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' }), rowHitShape()]}>
-                {'Delete ' + kind}
+                {deleteLabel(kind, waiting)}
               </Text>
             </Button>
           </ConfirmDelete>

@@ -40,7 +40,7 @@ const spokenIcon = (icon: string) => icon.replace(/\.fill$/, '').replaceAll('.',
  */
 export function SettingsSheet({
   title, name, color, icon, badge, badgeColor, placeholder, autoFocus = false, swatches = LIST_SWATCHES, saveDisabled = false,
-  note, error, disabled: blocked = false, dirty = false, tint, footer, testIDs, nested = false, onChange, onSave, onCancel, body, children,
+  note, error, disabled: blocked = false, cancelDisabled = false, dirty = false, tint, footer, testIDs, nested = false, onChange, onSave, onCancel, body, children,
 }: SettingsSheetProps & {
   /** Instead of `children`, for a page that is a scrolling list of its own: gets the badge, name and colours as its first row. */
   body?(head: ReactElement): ReactElement;
@@ -104,7 +104,7 @@ export function SettingsSheet({
   );
   return (
     <Column modifiers={[fillMaxSize()]}>
-      <SheetHeader title={title} dirty={false} guarded={changed || dirty} onCancel={onCancel} doneDisabled={off} onDone={save}
+      <SheetHeader title={title} dirty={false} guarded={cancelDisabled || changed || dirty} onCancel={onCancel} cancelDisabled={cancelDisabled} doneDisabled={off} onDone={save}
         testIDs={{ cancel: ids.cancel, done: ids.save, discard: ids.cancel + '-discard', keep: ids.cancel + '-keep' }} />
       <FormContext.Provider value={form}>
         {body ? body(<Column verticalArrangement={{ spacedBy: 16 }}>{head}</Column>) : <SheetBody>

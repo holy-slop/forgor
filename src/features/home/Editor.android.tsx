@@ -7,7 +7,7 @@ import { Glyph } from '../../ui/components/Glyph';
 import { ContainerLocation } from '../../ui/details/LocationRow';
 import { SettingsSheet } from '../../ui/details/SettingsSheet';
 import { DEFAULT_LIST_COLOR } from '../../ui/theme';
-import { deleteMessage, useHomeEditor, type HomeEditorProps } from './useHomeEditor';
+import { deleteLabel, deleteMessage, useHomeEditor, type HomeEditorProps } from './useHomeEditor';
 
 /** The question before a deletion. Render it anywhere in the screen or sheet. */
 export function ConfirmDelete({ kind, visible, setVisible, confirm }: {
@@ -26,14 +26,14 @@ export function ConfirmDelete({ kind, visible, setVisible, confirm }: {
  * a smart list's filters, a list's Location (while a lists backend is connected), and Delete List
  * or Delete Group as the destructive row.
  */
-export function HomeEditor({ editor, lists, close, save, remove, blocked, error, smart }: HomeEditorProps) {
+export function HomeEditor({ editor, lists, close, save, remove, blocked, waiting = false, error, smart }: HomeEditorProps) {
   const { kind, item } = editor;
   const { noun, creating, initial, icon, color, listIds, submit, toggleMember, membersChanged } = useHomeEditor({ editor, smart, save, close });
   const [confirm, setConfirm] = useState(false);
   return (
     <SettingsSheet title={creating ? 'New ' + noun : noun + ' Settings'} name={initial ?? ''} color={color} icon={icon}
       badge={kind === 'Group' ? 'folder.fill' : 'rectangle.stack.fill'} placeholder={noun + ' Name'} autoFocus={creating}
-      disabled={blocked} dirty={membersChanged || !!smart?.dirty} error={error || undefined} onCancel={close} onSave={submit}>
+      disabled={blocked || waiting} cancelDisabled={waiting} dirty={membersChanged || !!smart?.dirty} error={error || undefined} onCancel={close} onSave={submit}>
       {smart?.filters ?? null}
       {kind === 'Group' && !smart ? (
         <FormSection title="Lists">
@@ -50,7 +50,7 @@ export function HomeEditor({ editor, lists, close, save, remove, blocked, error,
       {kind === 'List' && item && !smart ? <ContainerLocation kind="list" id={item.id} name={item.name} /> : null}
       {remove && item && kind !== 'Board' ? (
         <FormSection>
-          <FormRow label={'Delete ' + kind} role="destructive" testID="settings-delete" onPress={() => setConfirm(true)} />
+          <FormRow label={deleteLabel(kind, waiting)} role="destructive" testID="settings-delete" onPress={() => setConfirm(true)} />
         </FormSection>
       ) : null}
       <ConfirmDelete kind={kind} visible={confirm} setVisible={setConfirm} confirm={() => { setConfirm(false); remove?.(); }} />

@@ -348,6 +348,76 @@ describe('the settings sheet', () => {
     expect(screen.all('Sheet')).toEqual([]);
   });
 
+  describe('while the server is asked what else a list holds', () => {
+    let answer: (failure?: string) => void;
+    const begin = async (row = 'list-0') => {
+      mockHome.remove.mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
+      await show();
+      await screen.press('home-menu');
+      await screen.press('home-edit-start');
+      if (row !== 'list-0') return;
+      await screen.press(row);
+      await screen.press('settings-delete');
+      await screen.press('confirm-delete');
+    };
+
+    test('its settings say so, and nothing in them works or closes them', async () => {
+      await begin();
+      expect(screen.texts('settings-delete')).toEqual(['Checking…']);
+      for (const id of ['settings-delete', 'settings-save', 'settings-cancel']) expect(screen.isEnabled(id)).toBe(false);
+      await screen.leaveSheet('swipe');
+      await screen.back();
+      expect(screen.has('settings-name')).toBe(true);
+      expect(screen.has('settings-cancel-discard')).toBe(false);
+      await act(async () => answer());
+      expect(screen.all('Sheet')).toEqual([]);
+      expect(mockHome.remove).toHaveBeenCalledTimes(1);
+    });
+
+    test('a refusal shows there, and everything works again', async () => {
+      await begin();
+      await act(async () => answer('It holds events.'));
+      expect(screen.texts()).toContain('It holds events.');
+      expect(screen.texts('settings-delete')).toEqual(['Delete List']);
+      for (const id of ['settings-delete', 'settings-save', 'settings-cancel']) expect(screen.isEnabled(id)).toBe(true);
+      await screen.press('settings-cancel');
+      expect(screen.all('Sheet')).toEqual([]);
+    });
+
+    test('deleted with a swipe, its row says so and does nothing meanwhile', async () => {
+      await begin('swipe');
+      await screen.press('delete-list-0');
+      await screen.press('confirm-delete');
+      expect(screen.texts('list-0')).toContain('Checking…');
+      expect(screen.isEnabled('list-0')).toBe(false);
+      expect(screen.has('delete-list-0')).toBe(false);
+      await act(async () => answer('It holds events.'));
+      expect(screen.texts()).toContain('It holds events.');
+      expect(screen.texts('list-0')).not.toContain('Checking…');
+      expect(screen.isEnabled('list-0')).toBe(true);
+    });
+  });
+
+  test('a save that ends once another page is open leaves that page alone, and its failure is told by itself', async () => {
+    let finish: (failure?: string) => void = () => undefined;
+    for (const failure of [undefined, 'No room']) {
+      mockHome.save.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+      await show();
+      await screen.press('home-menu');
+      await screen.press('new-group');
+      await screen.type('settings-name', 'Garden');
+      await screen.press('settings-save');
+      await screen.press('settings-cancel');
+      await screen.press('home-menu');
+      await screen.press('new-list');
+      await act(async () => finish(failure));
+      expect(screen.texts()).toContain('New List');
+      expect(screen.texts('settings-name').join()).not.toContain('No room');
+      if (failure) expect(screen.texts()).toEqual(expect.arrayContaining(['Reminders', 'No room']));
+      if (!failure) await act(async () => root.unmount());
+    }
+  });
+
   test('renaming a tag asks first, naming what changes', async () => {
     await show();
     await screen.press('home-menu');

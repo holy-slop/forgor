@@ -34,6 +34,8 @@ export function useListPanel({
   const deleted = useRef(false);
   const working = useRef(false);
   const [busy, setBusy] = useState(false);
+  /** Delete List runs. */
+  const [removing, setRemoving] = useState(false);
   const [error, setError] = useState('');
   const [due, setDue] = useState<string | null>();
   const patch = datePatch(due);
@@ -88,6 +90,7 @@ export function useListPanel({
     } finally {
       working.current = false;
       setBusy(false);
+      setRemoving(false);
     }
   }
   async function submit() {
@@ -140,8 +143,10 @@ export function useListPanel({
     destination: batch && (lists.find((l) => l.id === batch.to)?.name ?? 'Unavailable'),
     /** List Settings; undefined in the other sheets. */
     settings: panel.kind === 'info' && item ? {
+      waiting: removing,
       item: { ...item, icon: item.icon || icon },
       remove: deleteList && !item.readOnly && !snap.readOnly ? () => void run(async () => {
+        setRemoving(true);
         const failure = await deleteList();
         if (failure) throw new Error(failure);
         deleted.current = true;

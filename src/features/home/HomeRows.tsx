@@ -68,8 +68,9 @@ export function Heading({ children }: { children: string }) {
   return <Text modifiers={[font({ textStyle: 'title2', weight: 'bold' }), foregroundStyle('primary')]}>{children}</Text>;
 }
 
-export function Row({ title, icon, color, count, id, action, indent, expanded, edit: opensEditor, editing, accessibilitySize, inactive, glyphSize }: {
-  title: string; icon: string; color?: string; count?: number; id: string; action: () => void;
+export function Row({ title, icon, color, count, status, id, action, indent, expanded, edit: opensEditor, editing, accessibilitySize, inactive, glyphSize }: {
+  /** `status`: shown at the end, also in Edit mode (what the row waits for). */
+  title: string; icon: string; color?: string; count?: number; status?: string; id: string; action: () => void;
   indent?: boolean; expanded?: boolean; edit?: boolean; inactive?: boolean; glyphSize?: number;
   editing: boolean; accessibilitySize: boolean;
 }) {
@@ -85,7 +86,7 @@ export function Row({ title, icon, color, count, id, action, indent, expanded, e
         frame({ maxWidth: Infinity, alignment: 'leading' }), buttonStyle('plain'), rowHitShape(), disabled(!!inactive),
         accessibilityElement('combine'), accessibilityLabel((opensEditor ? '' : hint) + title),
         ...(opensEditor ? [accessibilityHint('Edit ' + title)] : []),
-        accessibilityValue(count === undefined || editing ? '' : String(count)),
+        accessibilityValue(status ?? (count === undefined || editing ? '' : String(count))),
       ]}>
         <HStack spacing={constrainTitle ? 8 : 12} modifiers={[
           padding({ top: 10, bottom: 10, leading: indent ? 26 : 0 }), frame({ maxWidth: Infinity, alignment: 'leading' }),
@@ -96,6 +97,7 @@ export function Row({ title, icon, color, count, id, action, indent, expanded, e
             lineLimit(1), minimumScaleFactor(0.5), frame({ maxWidth: Infinity, alignment: 'leading' }),
           ] : []}>{title}</Text>
           {!constrainTitle ? <Spacer /> : null}
+          {status ? <Text modifiers={[secondaryText]}>{status}</Text> : null}
           {count !== undefined && !editing ? <Text modifiers={[secondaryText]}>{String(count)}</Text> : null}
           {!opensEditor ? (
             <Image systemName={expanded ? 'chevron.down' : 'chevron.right'} size={fixedIcon ? 13 : undefined}

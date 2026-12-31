@@ -1,6 +1,6 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
-import { accessibilityAddTraits, accessibilityHint, accessibilityLabel, contentShape, frame, lineLimit, listRowInsets, minimumScaleFactor, shapes } from '@expo/ui/swift-ui/modifiers';
+import { accessibilityAddTraits, accessibilityHint, accessibilityLabel, contentShape, disabled, frame, interactiveDismissDisabled, lineLimit, listRowInsets, minimumScaleFactor, shapes } from '@expo/ui/swift-ui/modifiers';
 import { makeWorkspace, type WorkspaceSeed } from '../../../data/store/__tests__/fixtures';
 import type { Workspace } from '../../../data/workspace';
 import { boardsSourceOf } from '../../sources';
@@ -34,10 +34,11 @@ jest.mock('@expo/ui/swift-ui', () => {
 let mockOnMove: ((from: number[], to: number) => void) | undefined;
 const mockRows = [{ kind: 'list', key: 'a', count: 2, list: { id: 'a', name: 'Work' } }];
 const mockSave = jest.fn<Promise<string | undefined>, unknown[]>(async () => undefined);
+const mockRemove = jest.fn<Promise<string | undefined>, unknown[]>(async () => undefined);
 const mockMove = jest.fn<string | undefined, unknown[]>(() => undefined);
 jest.mock('../useHome', () => ({
   useHome: () => ({
-    rows: mockRows, save: mockSave, move: mockMove,
+    rows: mockRows, save: mockSave, remove: mockRemove, move: mockMove,
     home: { rows: mockRows,
       counts: {}, smart: [{ id: 's', name: 'LongCustomSmartListName', count: 3 }], tags: [] },
     lists: [{ id: 'a', name: 'Work' }], tasks: [],
@@ -264,6 +265,33 @@ test('Home gear opens list settings', async () => {
   // The row keeps its own action: in edit mode it opens the same settings.
   await act(async () => get('list-0').onPress());
   expect(get('settings-name').text).toBe('Work');
+  await act(async () => root.unmount());
+});
+
+test('Delete List says Checking… while the server is asked, and nothing closes the sheet meanwhile', async () => {
+  const { root, all, get, render } = renderHome();
+  let answer: (failure?: string) => void = () => undefined;
+  mockRemove.mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
+  await render();
+  await act(async () => get('home-edit-start').onPress());
+  await act(async () => get('settings-list-0').onPress());
+  const sheet = () => root.container.queryAll(i => i.props.modifiers?.some?.((m: any) => m.$type === 'interactiveDismissDisabled'))[0].props.modifiers;
+  const label = () => all('settings-delete')[0].queryAll(i => typeof i.props.children === 'string')[0].props.children;
+  expect(sheet()).toContainEqual(interactiveDismissDisabled(false));
+  // The question's button, not the hidden one of a swiped row.
+  const confirm = all('confirm-delete').at(-1)!;
+  await act(async () => confirm.props.onPress());
+  expect(label()).toBe('Checking…');
+  expect(get('settings-delete').modifiers).toContainEqual(accessibilityLabel('Checking…'));
+  expect(get('settings-cancel').modifiers).toContainEqual(disabled(true));
+  expect(get('settings-save').modifiers).toContainEqual(disabled(true));
+  expect(sheet()).toContainEqual(interactiveDismissDisabled(true));
+  await act(async () => get('settings-cancel').onPress());
+  expect(all('settings-name')).toHaveLength(1);
+  await act(async () => answer('It holds events.'));
+  expect(label()).toBe('Delete List');
+  expect(get('settings-cancel').modifiers).toContainEqual(disabled(false));
+  expect(root.container.queryAll(i => i.props.children === 'It holds events.')).toHaveLength(1);
   await act(async () => root.unmount());
 });
 

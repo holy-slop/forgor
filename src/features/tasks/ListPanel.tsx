@@ -45,6 +45,7 @@ export function ListPanel(props: ListPanelProps) {
             editor={{ kind: 'List', item: settings.item }}
             lists={lists}
             blocked={locked || readOnly}
+            waiting={settings.waiting}
             error={error}
             close={close}
             remove={settings.remove}

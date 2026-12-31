@@ -351,6 +351,20 @@ describe('List Settings', () => {
     expect(onDeleted).toHaveBeenCalledTimes(1);
   });
 
+  test('while the server is asked what else the list holds, it says so and stays', async () => {
+    let answer: (failure?: string) => void = () => undefined;
+    deleteList.mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
+    await show();
+    await open();
+    await screen.press('settings-delete');
+    await screen.press('confirm-delete');
+    expect(screen.texts('settings-delete')).toEqual(['Checking…']);
+    expect(screen.isEnabled('settings-cancel')).toBe(false);
+    await act(async () => answer('It holds events.'));
+    expect(screen.texts('settings-delete')).toEqual(['Delete List']);
+    expect(screen.isEnabled('settings-cancel')).toBe(true);
+  });
+
   test('a failed deletion says why and stays', async () => {
     deleteList.mockResolvedValueOnce('Could not reach the server.');
     await show();

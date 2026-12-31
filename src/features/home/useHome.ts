@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { errorText } from '../../data/errorText';
 import type { LocalMeta, SmartListDefinition } from '../../data/local';
 import { selectDueCards } from '../../data/store/selectors';
@@ -96,7 +96,10 @@ export function useHome(services: HomeServices, active: boolean) {
   const home = useMemo(() => buildHome({ lists: calendars, tasks, dueItems }, groups, smart, now),
     [calendars, tasks, dueItems, groups, smart, now]);
   const { rows } = home;
-  const shownGroups = () => rows.flatMap(r => r.kind === 'group' ? [r.group] : []);
+  const latestRows = useRef(rows);
+  useEffect(() => { latestRows.current = rows; });
+  const groupsIn = (shown: typeof rows) => shown.flatMap(r => r.kind === 'group' ? [r.group] : []);
+  const shownGroups = () => groupsIn(rows);
 
   /** Shows the groups at once, then stores them. */
   async function storeGroups(next: Group[]) {
@@ -140,15 +143,16 @@ export function useHome(services: HomeServices, active: boolean) {
     const item = calendars.find(l => l.id === listId);
     if (!item) return undefined;
     if (item.readOnly) return 'This list is read-only.';
-    // The groups keep their places among the lists that stay.
-    const positions = new Map(placeGroups(rows, shownGroups(), listId).map(g => [g.id, g.position]));
     try {
       const refused = await account.deleteList(listId);
       if (refused) return refused;
     } catch (e) {
       return errorText(e) || 'Could not delete the list. Try again.';
     }
-    // Deleting the list took it out of its group; the positions are Home's.
+    // Deleting the list took it out of its group; the positions are Home's. The groups keep their places
+    // among the lists that stay, as Home shows them now: the check before the delete can take seconds.
+    const now = latestRows.current;
+    const positions = new Map(placeGroups(now, groupsIn(now), listId).map(g => [g.id, g.position]));
     const stored = await meta.updateGroups<Group>(gs => gs.map(g => positions.has(g.id) ? { ...g, position: positions.get(g.id) } : g))
       .catch(() => meta.getGroups());
     setGroups(stored);

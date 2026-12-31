@@ -149,6 +149,29 @@ test('a list its server won’t let go of (it also holds events) stays, and Home
   await act(async () => root.unmount());
 });
 
+test('groups moved while the server is asked keep their new places after the list is gone', async () => {
+  const { workspace, ids, services, box, names, root } = await mount();
+  await act(async () => { await box.view.save({ kind: 'Group' }, { name: 'Home', color: '', icon: '', listIds: [ids.B] }); });
+  const from = names();
+  let answer: () => void = () => undefined;
+  const remove = services.account.deleteList;
+  jest.spyOn(services.account, 'deleteList').mockImplementation(async id => {
+    await new Promise<void>(resolve => { answer = resolve; });
+    return remove(id);
+  });
+  let done: Promise<unknown> = Promise.resolve();
+  await act(async () => { done = box.view.remove({ kind: 'List', item: box.view.lists.find(l => l.id === ids.A)! }); });
+  // The group goes to the other end while the check is out.
+  const at = from.indexOf('group:Home');
+  await act(async () => { box.view.move([at], at === 0 ? from.length : 0); await tick(); });
+  const moved = names();
+  expect(moved).not.toEqual(from);
+  await act(async () => { answer(); await done; });
+  expect(names()).toEqual(moved.filter(name => name !== 'A'));
+  void workspace;
+  await act(async () => root.unmount());
+});
+
 test('a read-only list is not deleted or moved', async () => {
   const { ids, deletion, box, names, root } = await mount({}, (workspace) => workspace.store.transact((tx) => {
     tx.put('lists', 'r', { id: 'r', name: 'R', color: '#007AFF', order: 9, readOnly: true });

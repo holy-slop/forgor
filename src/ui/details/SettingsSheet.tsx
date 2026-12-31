@@ -26,7 +26,7 @@ export type { SettingsDraft, SettingsTestIDs } from './useSettingsDraft';
  */
 export function SettingsSheet({
   title, name, color, icon, badge, badgeColor, placeholder, autoFocus = false, swatches = LIST_SWATCHES, saveDisabled = false,
-  note, error, disabled: blocked = false, editMode = false, tint, footer, testIDs, onChange, onSave, onCancel, children,
+  note, error, disabled: blocked = false, cancelDisabled, editMode = false, tint, footer, testIDs, onChange, onSave, onCancel, children,
 }: SettingsSheetProps) {
   const field = useNativeState(name);
   const { ids, draft, update, accent, preview, off, save } = useSettingsDraft({
@@ -34,7 +34,7 @@ export function SettingsSheet({
   });
   return (
     <VStack spacing={0} modifiers={[...(tint ? [tintModifier(tint)] : []), presentationDetents(['large'])]}>
-      <SheetHeader title={title} dirty={false} onCancel={onCancel} doneDisabled={off} onDone={save}
+      <SheetHeader title={title} dirty={false} onCancel={onCancel} cancelDisabled={cancelDisabled} doneDisabled={off} onDone={save}
         testIDs={{ cancel: ids.cancel, done: ids.save, discard: ids.cancel + '-discard', keep: ids.cancel + '-keep' }} />
       {/* Plain buttons, as on Home: rows keep the primary text colour, and only the control tapped acts. */}
       <List modifiers={[

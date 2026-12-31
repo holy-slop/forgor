@@ -67,7 +67,7 @@ export function HomeScreen({ services, navigate, active, issues, faults, nextclo
   const state = useHomeScreen({ services, active, nextcloud, log });
   const {
     lists, boards, tags, labels, account, refresh, reload, editing, setEditing, collapsed, toggleGroup, home,
-    editor, setEditor, open, sheetError, deletion, setDeletion, creating, setCreating, boardSettings, setBoardSettings,
+    editor, closeEditor, isChecking, waiting, open, sheetError, deletion, setDeletion, creating, setCreating, boardSettings, setBoardSettings,
     tagSettings, setTagSettings, editTag, details, setDetails, notice, setNotice, accountSheet, setAccountSheet,
     query, setQuery, sheetShown, closeSheets, confirmDeletion, saveEditor,
     removeEditor, editorTargetOf, deleteBoard, drop,
@@ -99,17 +99,18 @@ export function HomeScreen({ services, navigate, active, issues, faults, nextclo
         const group = row.kind === 'group' ? row.group : undefined;
         const list = row.kind === 'list' ? row.list : undefined;
         const target = editorTargetOf(row);
+        const deleting = isChecking(target);
         const title = row.kind === 'group' ? row.group.name : row.list.name;
         const id = (group ? 'group-' : 'list-') + index;
         return (
-          <SwipeRow enabled={editing && !list?.readOnly} end={[{
+          <SwipeRow enabled={editing && !list?.readOnly && !deleting} end={[{
             id: 'delete', label: 'Delete', accessibilityLabel: 'Delete ' + title, icon: symbol('trash'), color: DELETE_COLOR,
             testID: 'delete-' + id, onPress: () => setDeletion(target),
           }]}>
             <Row id={id} title={title} count={row.count} edit={editing} editing={editing}
               icon={group ? 'folder.fill' : list?.icon || 'list.bullet'} color={list?.color}
               expanded={group && !collapsed.includes(group.id)} indent={row.kind === 'list' && !!row.parent}
-              inactive={editing && list?.readOnly}
+              inactive={editing && (list?.readOnly || deleting)} status={deleting ? 'Checking…' : undefined}
               action={() => {
                 if (editing) open(target);
                 else if (group) toggleGroup(group.id);
@@ -192,8 +193,8 @@ export function HomeScreen({ services, navigate, active, issues, faults, nextclo
             onRename={to => editTag(tagSettings.tag, to)} onDelete={() => editTag(tagSettings.tag, null)}
             onClose={() => setTagSettings(undefined)} />
         ) : editor ? (
-          <HomeEditor editor={editor} lists={lists} blocked={false} error={sheetError}
-            close={() => setEditor(undefined)} save={saveEditor} remove={removeEditor} />
+          <HomeEditor editor={editor} lists={lists} blocked={false} waiting={waiting} error={sheetError}
+            close={closeEditor} save={saveEditor} remove={removeEditor} />
         ) : null}
       </Sheet>
       <ConfirmDelete kind={deletion?.kind ?? 'List'} visible={!!deletion}

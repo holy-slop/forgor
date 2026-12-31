@@ -49,7 +49,7 @@ export function ListPanel(props: ListPanelProps) {
     <Sheet isPresented={presented} onClose={close} onDismiss={dismissed} containerColor={surfaceContainer}>
       <Locked locked={locked}>
         {settings ? (
-          <HomeEditor editor={{ kind: 'List', item: settings.item }} lists={lists} blocked={locked || readOnly} error={error}
+          <HomeEditor editor={{ kind: 'List', item: settings.item }} lists={lists} blocked={locked || readOnly} waiting={settings.waiting} error={error}
             close={close} remove={settings.remove} save={settings.save} />
         ) : (
           <Column modifiers={[fillMaxSize()]}>
