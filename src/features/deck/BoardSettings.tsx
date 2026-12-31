@@ -7,8 +7,8 @@ import type { ReactNode } from 'react';
 import { Badge } from '../../ui/components/Badge';
 import { ContainerLocation } from '../../ui/details/LocationRow';
 import { SettingsSheet } from '../../ui/details/SettingsSheet';
+import { labelColor } from '../../ui/shownColor';
 import { rowChrome, rowHitShape } from '../../ui/theme';
-import { displayColor } from './board';
 import { LabelForm } from './LabelForm';
 import { useBoardSettings, type BoardSettingsProps } from './useBoardSettings';
 
@@ -76,7 +76,7 @@ export function BoardSettings(props: BoardSettingsProps) {
       <Section title="Tags">
         {labels.map(label => (
           <Row key={label.id} title={label.title} testID={`edit-label-${label.id}`} label={'Edit ' + label.title}
-            leading={<Badge icon="tag.fill" color={displayColor(label.color)} size={28} glyphSize={14} />}
+            leading={<Badge icon="tag.fill" color={labelColor(label.color)} size={28} glyphSize={14} />}
             onPress={() => setPage({ kind: 'Edit Label', label })}
             remove={{ testID: `delete-label-${label.id}`, onPress: () => setConfirm({ kind: 'Delete Label', label }) }} />
         ))}

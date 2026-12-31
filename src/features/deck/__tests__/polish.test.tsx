@@ -1,6 +1,7 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
 import { DeckBoardScreen, PageDots } from '../DeckBoardScreen';
+import { labelColor } from '../../../ui/shownColor';
 import { BoardSettings } from '../BoardSettings';
 import { useDeckNotices } from '../useDeckNotices';
 import { NEXT_NOTICE_DELAY_MS } from '../../../ui/components/NoticeAlert';
@@ -764,6 +765,15 @@ async function spacedSettings() {
   }));
   return { ...settings, label: session.getSnapshot().labels.find(l => l.id === label.id)!, stack };
 }
+
+test('a tag without a colour is as grey in Board Settings as on its cards', async () => {
+  const { workspace, session, root } = await renderSettings();
+  const [label] = session.getSnapshot().labels;
+  await act(async () => workspace.store.transact(tx => tx.put('labels', label.id, { ...label, color: '' })));
+  const row = root.container.queryAll(i => i.props.testID === `edit-label-${label.id}`)[0];
+  const badge = row.queryAll(i => i.props.systemName === 'tag.fill')[0];
+  expect(JSON.stringify(badge.props.modifiers)).toContain(labelColor(''));
+});
 
 // Final review 2: Edit Tag writes only what changed (byte-for-byte rule), like Board Settings.
 test('edit tag: rename-only Done sends the title alone, colour-only Done the colour alone', async () => {

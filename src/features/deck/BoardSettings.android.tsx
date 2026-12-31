@@ -12,8 +12,8 @@ import { FormRow, FormSection } from '../../ui/components/Form';
 import { Glyph } from '../../ui/components/Glyph';
 import { ContainerLocation } from '../../ui/details/LocationRow';
 import { SettingsSheet } from '../../ui/details/SettingsSheet';
+import { labelColor } from '../../ui/shownColor';
 import { ROW_SIDE_INSET, useColors } from '../../ui/theme';
-import { displayColor } from './board';
 import { LabelForm } from './LabelForm';
 import { useBoardSettings, type BoardSettingsProps } from './useBoardSettings';
 
@@ -73,7 +73,7 @@ export function BoardSettings(props: BoardSettingsProps) {
         <FormSection title="Tags">
           {labels.map(label => (
             <NamedRow key={label.id} title={label.title} testID={`edit-label-${label.id}`} label={'Edit ' + label.title}
-              leading={<Badge icon="tag.fill" color={displayColor(label.color)} size={32} glyphSize={18} />}
+              leading={<Badge icon="tag.fill" color={labelColor(label.color)} size={32} glyphSize={18} />}
               onPress={() => setPage({ kind: 'Edit Label', label })}
               remove={{ testID: `delete-label-${label.id}`, onPress: () => setConfirm({ kind: 'Delete Label', label }) }} />
           ))}
