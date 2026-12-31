@@ -118,6 +118,7 @@ describe('signed out', () => {
     for (const id of ['account-server', 'account-sign-in', 'account-demo']) expect(screen.has(id)).toBe(true);
     expect(isWaiting()).toBe(false);
     expect(screen.has('account-sign-out')).toBe(false);
+    expect(screen.saidNowhere()).toEqual([]);
     expect(screen.texts()).toContain('Sample lists and boards on a server kept on this device, to try Forgor without an account.');
     expect(editingActivity.getSnapshot()).toBe(1);
   });

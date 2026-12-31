@@ -64,6 +64,8 @@ type Instance = ReturnType<Root['container']['queryAll']>[number];
 interface Modifier { $type: string; testID?: string; contentDescription?: string; state?: string; enabled?: boolean; eventListener?(event: unknown): void }
 
 const modifiersOf = (element: Instance): Modifier[] => Array.isArray(element.props.modifiers) ? element.props.modifiers : [];
+/** For TalkBack it isn't there. */
+const isSilent = (element: Instance) => modifiersOf(element).some(m => m.$type === 'unspoken' || (m.$type === 'spoken' && 'hidden' in m && m.hidden));
 const idOf = (element: Instance): string | undefined =>
   modifiersOf(element).find(m => m.$type === 'testID')?.testID ?? element.props.testID;
 
@@ -116,7 +118,6 @@ export function androidTree(root: Root) {
     /** What TalkBack reads twice: texts below an element whose `contentDescription` has them already. */
     saidTwice: () => root.container.queryAll(i => typeof i.type === 'string').flatMap(element => {
       const said = modifiersOf(element).find(m => m.$type === 'semantics')?.contentDescription;
-      const isSilent = (i: Instance) => modifiersOf(i).some(m => m.$type === 'unspoken' || (m.$type === 'spoken' && 'hidden' in m && m.hidden));
       if (!said || isSilent(element)) return [];
       const silent = element.queryAll(isSilent);
       return element.queryAll(i => i.type === 'TextView' && !!String(i.props.text ?? '').trim() && said.includes(String(i.props.text))
@@ -129,7 +130,7 @@ export function androidTree(root: Root) {
       const saidBy = (i: Instance) => modifiersOf(i).map(m => m.$type === 'semantics' ? m.contentDescription : m.$type === 'spoken' ? m.state : '').map(words).join(' ');
       const isWithin = (inner: Instance, outer: Instance) => inner === outer || outer.queryAll(i => i === inner).length > 0;
       return nodes.filter(i => i.type === 'TextView' && !!words(i.props.text)).flatMap(text => {
-        const silent = nodes.filter(i => modifiersOf(i).some(m => m.$type === 'unspoken') && isWithin(text, i));
+        const silent = nodes.filter(i => isSilent(i) && isWithin(text, i));
         if (!silent.length) return [];
         return nodes.some(i => isWithin(text, i) && saidBy(i).includes(words(text.props.text))) ? [] : [String(text.props.text)];
       });

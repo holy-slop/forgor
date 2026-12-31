@@ -79,7 +79,7 @@ export function AccountSheet({ connection, onClose, renew = false }: { connectio
               <BasicTextField value={field} singleLine enabled={!busy} cursorColor={primary} textStyle={{ ...TITLE_TEXT, color: onSurface }}
                 keyboardOptions={{ keyboardType: 'uri', capitalization: 'none', autoCorrectEnabled: false, imeAction: 'go' }}
                 keyboardActions={{ onGo: connect }}
-                modifiers={[testID('account-server'), semantics({ contentDescription: 'Nextcloud address' }), fillMaxWidth()]}>
+                modifiers={[testID('account-server'), semantics({ contentDescription: 'Nextcloud address, such as cloud.example.com' }), fillMaxWidth()]}>
                 <FieldPlaceholder>cloud.example.com</FieldPlaceholder>
               </BasicTextField>
             </Box>
