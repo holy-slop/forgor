@@ -8,7 +8,7 @@ type Center = Pick<ConflictCenter, 'subscribe' | 'getSnapshot'>;
 const NONE: { conflicts: readonly Conflict[] } = { conflicts: [] };
 const idle = () => () => {};
 
-export interface HeldItems {
+interface HeldItems {
   /** A reminder with a conflict of its own (owner `list`, keyed by the task's UID in that list). */
   task(listId: string, uid: string): boolean;
   /** A Deck card with a conflict of its own (owner `board`, keyed by the card's local id). */

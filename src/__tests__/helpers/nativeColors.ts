@@ -7,9 +7,11 @@ import { dirname, join } from 'node:path';
  */
 
 const folderOf = (name: string) => dirname(require.resolve(name + '/package.json'));
-/** The converter's own names, from its source. */
-const NAMES = new Set([...readFileSync(join(folderOf('expo-modules-core'),
-  'android/src/main/java/expo/modules/kotlin/types/ColorTypeConverter.kt'), 'utf8').matchAll(/^ {2}"([a-z]+)" to arrayOf/gm)].map(m => m[1]));
+const CONVERTER = readFileSync(join(folderOf('expo-modules-core'), 'android/src/main/java/expo/modules/kotlin/types/ColorTypeConverter.kt'), 'utf8');
+/** The converter's own names and its patterns for `rgb()`, `hsl()` and `hwb()`, from its source. */
+const NAMES = new Set([...CONVERTER.matchAll(/^ {2}"([a-z]+)" to arrayOf/gm)].map(m => m[1]));
+const NUMBER = /val NUM = """(.+)"""/.exec(CONVERTER)![1];
+const FUNCTIONS = [...CONVERTER.matchAll(/"""((?:rgb|hsl|hwb).+)"""/g)].map(m => new RegExp(`^${m[1].replaceAll('$NUM', () => NUMBER)}$`));
 
 /** A native colour prop, or the field of a record or modifier that is one. */
 export const isColorName = (name: string) => /color$/i.test(name) || name === 'tint' || name === 'background';
@@ -21,7 +23,7 @@ export function isNativeColor(value: unknown): boolean {
   if (typeof value === 'object') return 'resource_paths' in value;
   if (typeof value !== 'string') return false;
   const color = value.trim().toLowerCase();
-  return NAMES.has(color) || /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/.test(color) || /^(rgba?|hsla?|hwb)\([-+\d.,%/\s]+\)$/.test(color);
+  return NAMES.has(color) || /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/.test(color) || FUNCTIONS.some(form => form.test(color));
 }
 
 /** Throws for a colour the native view would throw for, also in its modifiers, records and lists. */

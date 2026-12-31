@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 
 import { useColors } from '../theme';
 
-export interface DialogAction {
+interface DialogAction {
   label: string;
   testID: string;
   /** What TalkBack says instead of `label`. */

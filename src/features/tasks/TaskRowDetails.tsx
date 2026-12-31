@@ -11,7 +11,7 @@ const small = font({ textStyle: 'footnote' });
 export { rowMetadata };
 
 /** Tags as coloured pills; a component of its own so the colour context is read where it renders. */
-export function TagPills({ tags }: { tags: string[] }) {
+function TagPills({ tags }: { tags: string[] }) {
   const colorOf = useTagColor();
   return (
     <HStack spacing={4}>

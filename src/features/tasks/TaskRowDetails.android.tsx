@@ -15,7 +15,7 @@ export { rowMetadata };
 export const SMALL = { typography: 'bodyMedium' } as const;
 
 /** Tags as coloured pills; a component of its own so the colour context is read where it renders. */
-export function TagPills({ tags }: { tags: string[] }) {
+function TagPills({ tags }: { tags: string[] }) {
   const colorOf = useTagColor();
   return (
     <FlowRow horizontalArrangement={{ spacedBy: 4 }} verticalArrangement={{ spacedBy: 4 }} modifiers={[padding(0, 4, 0, 2)]}>

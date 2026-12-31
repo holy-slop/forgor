@@ -140,10 +140,10 @@ test('a label the server gives without a colour has an empty one', () => {
 });
 
 describe('the check itself', () => {
-  test.each(['#abc', '#0082C9', '#0082C980', 'red', 'transparent', 'rgba(1, 2, 3, 0.5)', 0, null, undefined])('%s is a colour', value => {
+  test.each(['#abc', '#0082C9', '#0082C980', 'red', 'transparent', 'rgba(1, 2, 3, 0.5)', 'rgb(10% 20% 30% / 40%)', 'hsl(120, 50%, 50%)', 'hwb(120 10% 20%)', 0, null, undefined])('%s is a colour', value => {
     expect(isNativeColor(value)).toBe(true);
   });
-  test.each(['', '#', 'abc', '12345', '#12345', '0082C9', 'reddish', true])('%j is none', value => {
+  test.each(['', '#', 'abc', '12345', '#12345', '0082C9', 'reddish', 'rgb(1, 2)', 'rgb(1 2, 3)', 'rgb(1, 2, 3, )', 'hsl(120, 50, 50)', 'hsl(120deg 50% 50%)', 'hwb(1, 2%, 3%)', true])('%j is none', value => {
     expect(isNativeColor(value)).toBe(false);
   });
 
