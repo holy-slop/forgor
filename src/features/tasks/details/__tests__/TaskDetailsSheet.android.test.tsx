@@ -18,6 +18,7 @@ import { TaskDetailsSheet } from '../TaskDetailsSheet';
 
 jest.mock('expo', () => jest.requireActual('../../../../__tests__/helpers/androidTree').mockExpo());
 jest.mock('../../../../../modules/forgor-compose');
+jest.mock('@expo/ui/jetpack-compose', () => jest.requireActual('../../../../__tests__/helpers/androidTree').mockNativeTexts());
 
 type Seed = Partial<Task> & { title: string };
 
@@ -69,6 +70,14 @@ const switchTo = (id: string, on: boolean) => act(async () => screen.get(id).pro
 const submit = (id: string, text: string) => screen.type(id, text + '\n');
 
 describe('the draft', () => {
+  test('Done saves the last letters even if it is heard before them', async () => {
+    await show();
+    screen.nativeText('details-title').value = 'Milk and eggs';
+    screen.nativeText('details-notes').value = 'Two';
+    await screen.press('details-done');
+    expect(task()).toMatchObject({ title: 'Milk and eggs', notes: 'Two' });
+  });
+
   test('nothing is saved before Done, then everything at once', async () => {
     await show();
     await screen.type('details-title', 'Oat milk');

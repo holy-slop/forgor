@@ -14,18 +14,10 @@ import { buttonStyle } from '@expo/ui/swift-ui/modifiers';
 import { useState } from 'react';
 
 import { rowChrome } from '../../ui/theme';
+import type { CardDescriptionProps } from './cardDescriptionProps';
 import { DescriptionEditor, MarkdownDescriptionField } from './editor';
 
-export function CardDescriptionField({ markdown, draft, onChange, docKey, onBlur }: {
-  /** The card's server text. */
-  markdown: string;
-  /** The current value (the sheet's draft). */
-  draft: string;
-  onChange(markdown: string): void;
-  docKey: string;
-  /** The field lost focus. */
-  onBlur?(): void;
-}) {
+export function CardDescriptionField({ markdown, draft, onChange, docKey, onBlur }: CardDescriptionProps) {
   const [editing, setEditing] = useState(false);
 
   function edit() {

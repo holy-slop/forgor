@@ -1,4 +1,4 @@
-import { createModifier, type ModifierConfig } from '@expo/ui/jetpack-compose/modifiers';
+import { createModifier, createModifierWithEventListener, type ModifierConfig } from '@expo/ui/jetpack-compose/modifiers';
 
 /** Keeps content clear of the status bar (`top`) and the navigation bar (`bottom`); it follows their size. */
 export const systemBarsPadding = ({ top = false, bottom = false }: { top?: boolean; bottom?: boolean }): ModifierConfig =>
@@ -16,6 +16,11 @@ export const spoken = (params: {
   /** The current state in words, after the name: "Expanded", "3 reminders". */
   state?: string;
 }): ModifierConfig => createModifier('spoken', params);
+
+/** What TalkBack offers in its actions menu for an element, in place of a gesture. */
+export const spokenActions = (actions: readonly { label: string; onPress(): void }[]): ModifierConfig =>
+  createModifierWithEventListener('spokenActions', ({ label }) => actions.find(action => action.label === label)?.onPress(),
+    { labels: actions.map(action => action.label) });
 
 /**
  * For what opens over a screen: takes the focus from the field below, and with it the keyboard, once, when
@@ -41,3 +46,9 @@ export const followTap = (): ModifierConfig => createModifier('followTap');
 
 /** For what has no `enabled` of its own: while `off` it is faded, silent for TalkBack and takes no taps. It can be scrolled past. */
 export const turnedOff = (off: boolean): ModifierConfig => createModifier('turnedOff', { off });
+
+/** Around a text field: ends its focus when the user closes the keyboard, for a field that looks different while it is typed in. */
+export const endFocusWithKeyboard = (): ModifierConfig => createModifier('endFocusWithKeyboard');
+
+/** For a column: scrolls it, and keeps the field that is typed in where it is on the screen when something above it changes its height. */
+export const steadyScroll = (): ModifierConfig => createModifier('steadyScroll');

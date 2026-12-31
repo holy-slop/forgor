@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import type { LocalMeta } from '../../data/local';
 import type { BoardSession } from '../../data/store/boardSession';
@@ -30,27 +30,20 @@ function useRecentLabels(meta: LocalMeta | undefined): string[] {
   return recent;
 }
 
-/**
- * The draft and whether the sheet has been closed, outside React: a tap can come before the last
- * letters are rendered. The closing is seen in the same render as a deletion of the card, so the
- * sheet doesn't say that the card is gone on its way out.
- */
-function createForm(base: CardDraft | undefined) {
-  let now = { draft: base, closed: false };
+/** Whether the sheet has been closed: Done, Archive and Delete work once. */
+function createExit() {
+  let closed = false;
   const listeners = new Set<() => void>();
-  const set = (next: Partial<typeof now>) => {
-    now = { ...now, ...next };
-    listeners.forEach((listener) => listener());
-  };
   return {
-    base,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    snapshot: () => now,
-    patch(change: Partial<CardDraft>) { if (now.draft) set({ draft: { ...now.draft, ...change } }); },
-    close: () => set({ closed: true }),
+    isClosed: () => closed,
+    close() {
+      closed = true;
+      listeners.forEach((listener) => listener());
+    },
   };
 }
 
@@ -64,10 +57,19 @@ function createForm(base: CardDraft | undefined) {
 export function useCardDetails({ session, id, meta }: { session: BoardSession; id: string; meta?: LocalMeta }) {
   const { board, columns, labels, archivable } = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const card = session.card(id);
-  // It starts with the card as it is now: the dirty baseline.
-  const [form] = useState(() => createForm(card && cardDraftOf(card)));
-  const { draft, closed } = useSyncExternalStore(form.subscribe, form.snapshot);
-  const { base, patch, close } = form;
+  // What the sheet opened with: the dirty baseline.
+  const [base] = useState<CardDraft | undefined>(() => card && cardDraftOf(card));
+  const [draft, setDraft] = useState(base);
+  // The draft as of the last event. Done can come before the last letters have been rendered.
+  const latest = useRef(base);
+  const patch = (change: Partial<CardDraft>) => {
+    latest.current = latest.current && { ...latest.current, ...change };
+    setDraft(latest.current);
+  };
+  // As a store, like the board: when a removal closes the sheet, no render sees only that the card is gone.
+  const [exit] = useState(createExit);
+  const closed = useSyncExternalStore(exit.subscribe, exit.isClosed);
+  const { close } = exit;
   const [newLabel, setNewLabel] = useState<string>();
   const { alert } = useDeckNotices(session);
   // Archive and Delete close the sheet without applying the draft: the card is gone (or archived),
@@ -86,8 +88,8 @@ export function useCardDetails({ session, id, meta }: { session: BoardSession; i
   const missing = !card || !draft || !base;
 
   function done() {
-    const { draft, closed } = form.snapshot();
-    if (closed || !base || !draft) return;
+    const draft = latest.current;
+    if (exit.isClosed() || !base || !draft) return;
     const writes = cardWrites(base, draft);
     for (const write of writes) {
       switch (write.kind) {
@@ -118,12 +120,11 @@ export function useCardDetails({ session, id, meta }: { session: BoardSession; i
     column: draft && columns.find((c) => c.id === draft.columnId),
     /** Undefined: the board has no Comments section. */
     discussion: comments ? discussion : undefined,
-    remove(action: Removal) { if (!form.snapshot().closed) removal.ask(id, action); },
+    remove(action: Removal) { if (!exit.isClosed()) removal.ask(id, action); },
     /** The New Tag page's name, while it is open. */
     newLabel, setNewLabel,
     addLabel(labelId: string) {
-      const { draft } = form.snapshot();
-      if (draft) patch({ labelIds: [...draft.labelIds, labelId] });
+      if (latest.current) patch({ labelIds: [...latest.current.labelIds, labelId] });
     },
   };
 }

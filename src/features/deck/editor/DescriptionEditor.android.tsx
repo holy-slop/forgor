@@ -10,9 +10,10 @@ import { type DescriptionEditorProps, DescriptionView, PREVIEW_PLACE } from './D
 export function DescriptionEditor(props: DescriptionEditorProps) {
   const { onSurfaceVariant } = useMaterialColors();
   const { fontScale } = useWindowDimensions();
-  // A new document starts over: native preview, estimated height.
+  // A new document starts over: native preview, estimated height. So does another font size, which a WebView
+  // takes on only when it is made.
   return (
-    <RNHostView key={props.docKey} matchContents={{ vertical: true }}>
+    <RNHostView key={fontScale + ':' + props.docKey} matchContents={{ vertical: true }}>
       {/* The size of the WebView's text (`styles.ts`), so that it doesn't jump when it takes over. */}
       <DescriptionView {...props} textZoom={fontScale}
         previewStyle={{ ...PREVIEW_PLACE, fontSize: 16, lineHeight: 24, color: onSurfaceVariant }} />

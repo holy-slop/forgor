@@ -70,4 +70,6 @@ export const is24HourFormat = jest.fn(() => false);
 export { ClockField } from '../src/ClockField';
 export { Held } from '../src/Held';
 export { useSheetBack, useSheetGuard } from '../src/sheetHandlers';
-export { endFocusBelow, followTap, keepVisible, onFirstLine, spoken, systemBarsPadding, turnedOff } from '../src/modifiers';
+export {
+  endFocusBelow, endFocusWithKeyboard, followTap, keepVisible, onFirstLine, spoken, spokenActions, steadyScroll, systemBarsPadding, turnedOff,
+} from '../src/modifiers';

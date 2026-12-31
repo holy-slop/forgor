@@ -10,4 +10,6 @@ export { SwipeRow, type SwipeAction, type SwipeRowProps } from './src/SwipeRow';
 export {
   TitleField, type RowAbove, type TitleEvent, type TitleFieldHandle, type TitleFieldProps, type TitlePlace,
 } from './src/TitleField';
-export { endFocusBelow, followTap, keepVisible, onFirstLine, spoken, systemBarsPadding, turnedOff } from './src/modifiers';
+export {
+  endFocusBelow, endFocusWithKeyboard, followTap, keepVisible, onFirstLine, spoken, spokenActions, steadyScroll, systemBarsPadding, turnedOff,
+} from './src/modifiers';

@@ -1,14 +1,15 @@
 import { Box, Column, Row, Text, TextButton } from '@expo/ui/jetpack-compose';
-import { fillMaxSize, fillMaxWidth, padding, testID, verticalScroll, weight } from '@expo/ui/jetpack-compose/modifiers';
+import { fillMaxSize, fillMaxWidth, padding, testID, weight } from '@expo/ui/jetpack-compose/modifiers';
 import { useMemo, useState, type ReactNode } from 'react';
 
-import { Sheet, spoken, systemBarsPadding, useSheetGuard } from '../../../modules/forgor-compose';
+import { Sheet, spoken, steadyScroll, systemBarsPadding, useSheetGuard } from '../../../modules/forgor-compose';
 import { BarButton } from '../components/BarButton';
 import { Dialog } from '../components/Dialog';
 import { FormContext } from '../components/Form';
 import { useEditingActivity } from '../editingActivity';
 import { ROW_SIDE_INSET, useColors } from '../theme';
 import type { FrameProps, SheetHeaderProps } from './frameProps';
+import { LastLetters } from './lastLetters';
 
 export type { HeaderTestIDs } from './frameProps';
 
@@ -52,7 +53,7 @@ export function SheetHeader({
 export function SheetBody({ children }: { children: ReactNode }) {
   return (
     <Column verticalArrangement={{ spacedBy: 16 }}
-      modifiers={[weight(1), fillMaxWidth(), verticalScroll(), padding(ROW_SIDE_INSET, 0, ROW_SIDE_INSET, 8)]}>
+      modifiers={[weight(1), fillMaxWidth(), steadyScroll(), padding(ROW_SIDE_INSET, 0, ROW_SIDE_INSET, 8)]}>
       {children}
       {/* It scrolls behind the navigation bar. */}
       <Box modifiers={[systemBarsPadding({ bottom: true })]} />
@@ -81,15 +82,22 @@ function Frame({
 }: Omit<FrameProps, 'isPresented' | 'onDismiss'>) {
   // With changes the header's own guard asks. This one must not come after it, as the last one is used.
   useSheetGuard(dismissDisabled && !dirty, () => {});
+  const [fields] = useState(() => new Set<() => void>());
+  const done = () => {
+    fields.forEach(report => report());
+    onDone();
+  };
   const form = useMemo(() => ({ disabled: formDisabled, tint }), [formDisabled, tint]);
   return (
     <Column modifiers={[fillMaxSize()]}>
-      <SheetHeader title={title} cancelLabel={cancelLabel} onCancel={onCancel} onDone={onDone} doneDisabled={doneDisabled}
+      <SheetHeader title={title} cancelLabel={cancelLabel} onCancel={onCancel} onDone={done} doneDisabled={doneDisabled}
         cancelDisabled={cancelDisabled} dirty={dirty} testIDs={{
           cancel: cancelTestID ?? `${testIDPrefix}-cancel`, done: `${testIDPrefix}-done`,
           discard: `${testIDPrefix}-discard`, keep: `${testIDPrefix}-keep`,
         }} />
-      <FormContext.Provider value={form}><SheetBody>{children}</SheetBody></FormContext.Provider>
+      <LastLetters.Provider value={fields}>
+        <FormContext.Provider value={form}><SheetBody>{children}</SheetBody></FormContext.Provider>
+      </LastLetters.Provider>
       {footer}
     </Column>
   );

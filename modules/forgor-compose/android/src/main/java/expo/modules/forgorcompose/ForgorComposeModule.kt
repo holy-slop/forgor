@@ -19,8 +19,10 @@ import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.hideFromAccessibility
@@ -46,6 +48,9 @@ private const val ON_FIRST_LINE = "onFirstLine"
 private const val KEEP_VISIBLE = "keepVisible"
 private const val FOLLOW_TAP = "followTap"
 private const val TURNED_OFF = "turnedOff"
+private const val SPOKEN_ACTIONS = "spokenActions"
+private const val END_FOCUS_WITH_KEYBOARD = "endFocusWithKeyboard"
+private const val STEADY_SCROLL = "steadyScroll"
 private const val OFF_ALPHA = 0.38f
 
 @OptimizedRecord
@@ -73,6 +78,11 @@ data class KeepVisibleParams(
 @OptimizedRecord
 data class TurnedOffParams(
   @Field val off: Boolean = false
+) : Record
+
+@OptimizedRecord
+data class SpokenActionsParams(
+  @Field val labels: List<String> = emptyList()
 ) : Record
 
 /** Faded, silent for TalkBack and deaf to taps. A swipe still scrolls what it is in. */
@@ -135,6 +145,17 @@ class ForgorComposeModule : Module() {
       ModifierRegistry.register(TURNED_OFF) { map, _, converterContext, _ ->
         if (recordFromMap<TurnedOffParams>(map, converterContext).off) Modifier.turnedOff() else Modifier
       }
+      ModifierRegistry.register(SPOKEN_ACTIONS) { map, _, converterContext, dispatch ->
+        val actions = recordFromMap<SpokenActionsParams>(map, converterContext).labels.map { label ->
+          CustomAccessibilityAction(label) {
+            dispatch(SPOKEN_ACTIONS, mapOf("label" to label))
+            true
+          }
+        }
+        Modifier.semantics { customActions = actions }
+      }
+      ModifierRegistry.register(END_FOCUS_WITH_KEYBOARD) { _, _, _, _ -> Modifier.endFocusWithKeyboard() }
+      ModifierRegistry.register(STEADY_SCROLL) { _, _, _, _ -> Modifier.steadyScroll() }
     }
 
     OnDestroy {
@@ -145,6 +166,9 @@ class ForgorComposeModule : Module() {
       ModifierRegistry.unregister(KEEP_VISIBLE)
       ModifierRegistry.unregister(FOLLOW_TAP)
       ModifierRegistry.unregister(TURNED_OFF)
+      ModifierRegistry.unregister(SPOKEN_ACTIONS)
+      ModifierRegistry.unregister(END_FOCUS_WITH_KEYBOARD)
+      ModifierRegistry.unregister(STEADY_SCROLL)
     }
 
     Function("is24HourFormat") {

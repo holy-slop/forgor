@@ -1,4 +1,4 @@
-import { act, createElement, useImperativeHandle, type Ref } from 'react';
+import { act, createElement, useImperativeHandle, useState, type Ref } from 'react';
 import { DeviceEventEmitter } from 'react-native';
 import type { createRoot } from 'test-renderer';
 
@@ -8,6 +8,10 @@ import type { createRoot } from 'test-renderer';
  *
  *   jest.mock('expo', () => jest.requireActual('<this folder>/androidTree').mockExpo());
  *   jest.mock('<path to>/modules/forgor-compose');
+ *
+ * For a view that reads its text fields itself, also (`type` then changes their native text first):
+ *
+ *   jest.mock('@expo/ui/jetpack-compose', () => jest.requireActual('<this folder>/androidTree').mockNativeTexts());
  *
  * `androidTree(root)` then finds elements by testID (a modifier in Compose), presses them and Back.
  */
@@ -29,6 +33,20 @@ export const mockExpo = () => {
     requireNativeView: (_module: string, view: string) => view.includes('TextField') ? textField(view) : view,
   };
 };
+
+/** What is in the native text fields, by the id their view gets as `value`. */
+const nativeTexts = new Map<number, { value: unknown }>();
+export const mockNativeTexts = () => ({
+  ...jest.requireActual('@expo/ui/jetpack-compose'),
+  useNativeState(value: unknown) {
+    return useState(() => {
+      const id = nativeTexts.size + 1;
+      const state = { value, __expo_shared_object_id__: id };
+      nativeTexts.set(id, state);
+      return state;
+    })[0];
+  },
+});
 
 type Root = ReturnType<typeof createRoot>;
 type Instance = ReturnType<Root['container']['queryAll']>[number];
@@ -84,7 +102,13 @@ export function androidTree(root: Root) {
     /** The very same array until the element is drawn again. */
     modifiersOf: (id: string) => get(id).props.modifiers as unknown,
     /** Types into a text field, as the native view reports it. */
-    type: (id: string, text: string) => act(async () => get(id).props.onValueChange({ nativeEvent: { text } })),
+    type: (id: string, text: string) => act(async () => {
+      const native = nativeTexts.get(get(id).props.value);
+      if (native) native.value = text;
+      get(id).props.onValueChange({ nativeEvent: { text } });
+    }),
+    /** With `mockNativeTexts`: the text in a field, which JavaScript may not have heard of yet. */
+    nativeText: (id: string) => nativeTexts.get(get(id).props.value)!,
     /** The user swipes the open sheet down or taps beside it. */
     leaveSheet: (how: 'swipe' | 'scrim') => act(async () => all('Sheet').at(-1)!.props.leave(how)),
     /** Back, as Android hands it out: to an open dialog or menu, then the sheet, then the app. False: it would leave the app. */
