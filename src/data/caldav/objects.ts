@@ -1,6 +1,7 @@
 import { fetchCalendarObjects } from 'tsdav';
 
 import { HttpError } from '../account';
+import { toAppError } from '../errors';
 import { type CalDavClient, PreconditionFailedError, withSlash } from './client';
 
 /**
@@ -66,7 +67,10 @@ export class CalDavTodoStore implements TodoStore {
     const res = await this.client.fetch(url, { headers: { Authorization: this.client.authorization, Accept: 'text/calendar' } });
     if (res.status === 404) return null;
     if (!res.ok) throw new HttpError(`GET task failed (HTTP ${res.status})`, res.status);
-    return { url, etag: res.headers.get('etag') ?? '', ics: await res.text() };
+    const ics = await res.text().catch((error) => {
+      throw toAppError(error); // lost halfway
+    });
+    return { url, etag: res.headers.get('etag') ?? '', ics };
   }
 
   async createTodo(listUrl: string, uid: string, ics: string): Promise<{ url: string; etag?: string }> {

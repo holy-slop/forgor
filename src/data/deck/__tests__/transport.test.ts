@@ -88,6 +88,12 @@ describe('httpTransport', () => {
     await expect(send({ api: 'rest', method: 'GET', path: '/boards' })).rejects.toThrow(/unexpected/i);
   });
 
+  it.each([200, 500])('a connection lost while the body is read is offline, not an answer (HTTP %i)', async (status) => {
+    const cut = () => Object.assign(new Response('', { status }), { text: async () => { throw new Error('java.net.SocketException: Connection reset'); } });
+    const { fn } = fakeFetch(cut());
+    await expect(httpTransport(account, fn)({ api: 'rest', method: 'GET', path: '/boards' })).rejects.toThrow(OfflineError);
+  });
+
   it('goes through the account transport: a revoked app password is reported to the session', async () => {
     const report = jest.fn();
     const { fn } = fakeFetch(new Response(null, { status: 401 }));

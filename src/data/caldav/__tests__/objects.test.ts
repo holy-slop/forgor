@@ -1,4 +1,5 @@
 import { CalDavClient, PreconditionFailedError } from '../client';
+import { OfflineError } from '../../errors';
 import { CalDavTodoStore } from '../objects';
 
 function store() {
@@ -92,6 +93,17 @@ it('also classifies HTTP failures in tsdav discovery', async () => {
   try {
     const client = new CalDavClient({ server: 'https://cloud.test', loginName: 'u', appPassword: 'p' });
     await expect(client.connect()).rejects.toMatchObject({ name: 'HttpError', status: 500 });
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it('a connection lost while a task or a list’s answer is read is offline', async () => {
+  const cut = () => Object.assign(new Response('', { status: 200 }), { text: async () => { throw new Error('The network connection was lost.'); } });
+  const spy = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => cut());
+  try {
+    await expect(store().getTodo('https://cloud.test/tasks/x.ics')).rejects.toBeInstanceOf(OfflineError);
+    await expect(store().listTodos('https://cloud.test/tasks/')).rejects.toMatchObject({ message: 'The network connection was lost.' });
   } finally {
     spy.mockRestore();
   }

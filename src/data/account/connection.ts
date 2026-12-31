@@ -141,13 +141,19 @@ export class AccountConnection {
   /**
    * Login Flow v2 at `server`; the account is stored, then connected. `lifetime` (Android's Cancel)
    * ends it until then: also when access was granted just before, nothing stays stored and the new
-   * app password is let go.
+   * app password is let go; so it is when storing it fails.
    */
   signIn(server: string, lifetime?: AbortSignal): Promise<void> {
     return this.serial(async () => {
       if (this.current.kind !== 'none') throw new Error('Sign out first.');
       const account = await this.login(server, lifetime);
-      await this.options.storage.store(account);
+      try {
+        await this.options.storage.store(account);
+      } catch (error) {
+        this.log(`account: storing failed: ${errorCategory(error)}`);
+        this.letGo(account);
+        throw error;
+      }
       if (lifetime?.aborted) {
         this.letGo(account);
         // Once more if it fails: what stays stored would sign in at the next launch.

@@ -4,8 +4,6 @@ Refactors, and faults we know of. Add an entry with its scope and starting files
 
 ## Faults on both systems
 
-- **A dropped connection isn't always "offline".** `toAppError` doesn't know the `FetchError` of `expo/fetch`. Five in a row can put a change in Sync Issues, and a full pass that failed can count as done for five minutes. Found by reading, not tried. (`data/errors.ts`)
-- If storing a new account fails at Sign In, its app password isn't revoked; Sign In Again does revoke it. (`data/account/connection.ts` `signIn`)
 - A title that a sync renames while its row is open goes back to the old one on leaving the row, even if nothing was typed. (`model/reducer.ts` `blurEdit`, `features/tasks/useEditableTitle.ts`)
 - A list that is deleted elsewhere while it is open leaves its empty screen. (`features/tasks/useTaskListScreen.ts`)
 - In Today and Scheduled, items with the same due date keep the store's order, so an edited one can jump behind the others. (`model/queries.ts` `datedItems`)

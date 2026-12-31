@@ -1012,6 +1012,18 @@ describe('part 6 residuals', () => {
     expect(workspace.conflicts.getSnapshot().conflicts).toEqual([]);
   });
 
+  test('signIn revokes the new app password when storing it fails, and nothing is signed in', async () => {
+    const workspace = await open();
+    const { connection, storage, revoke, log } = connect(workspace, cloud());
+    storage.store.mockRejectedValueOnce(new Error('Keychain unavailable'));
+    await expect(connection.signIn('cloud.example')).rejects.toThrow('Keychain unavailable');
+    expect(revoke).toHaveBeenCalledTimes(1);
+    expect(revoke).toHaveBeenCalledWith(ALICE);
+    expect(log).toHaveBeenCalledWith('account: storing failed: error');
+    expect(connection.state).toEqual({ kind: 'none' });
+    expect(workspace.backend).toBeUndefined();
+  });
+
   test('renew revokes the new app password when storing it fails', async () => {
     const server = cloud();
     const workspace = await open();

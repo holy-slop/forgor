@@ -51,10 +51,20 @@ export function deckHttpError(status: number, serverMessage?: string): Error {
   return new HttpError(`Board request failed (HTTP ${status})`, status);
 }
 
+/** The body; a connection lost meanwhile is offline, not an answer. */
+async function bodyText(res: Response): Promise<string> {
+  try {
+    return await res.text();
+  } catch (err) {
+    throw toAppError(err);
+  }
+}
+
 /** The `message` of an error body (REST `{ status, message }`), if it has one. */
 async function bodyMessage(res: Response): Promise<string | undefined> {
+  const text = await bodyText(res);
   try {
-    const json = JSON.parse(await res.text()) as { message?: unknown } | null;
+    const json = JSON.parse(text) as { message?: unknown } | null;
     return typeof json?.message === 'string' ? json.message : undefined;
   } catch {
     return undefined;
@@ -89,7 +99,7 @@ export function httpTransport(account: NextcloudAccount, fetchImpl?: typeof fetc
       throw toAppError(err);
     }
     if (!res.ok) throw deckHttpError(res.status, res.status === 500 ? await bodyMessage(res) : undefined);
-    const text = await res.text();
+    const text = await bodyText(res);
     let json: unknown = null;
     if (text.trim() !== '') {
       try {

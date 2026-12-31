@@ -742,6 +742,39 @@ describe('Workspace with a backend', () => {
     await workspace.disconnect();
   });
 
+  it.each(['before the answer', 'while an answer is read'])('five connections lost in a row (%s) leave no issue, count nothing and aren’t a full pass', async (when) => {
+    let time = Date.parse('2026-12-24T10:00:00Z');
+    const { workspace } = await makeWorkspace({}, { now: () => new Date(time).toISOString() });
+    const server = demo({ m: 'buy milk' });
+    await workspace.connect(server.adapter);
+    await settle();
+    const id = listIdOf(workspace, 'Work');
+    // As expo/fetch throws it on Android: a FetchError, or without its prefix once the body is read.
+    const lost = new Error(`${when === 'before the answer' ? 'fetch failed: ' : ''}java.net.SocketException: Software caused connection abort`);
+    const calls: string[] = [];
+    server.todos.beforeRequest = (call) => {
+      calls.push(call);
+      if (call.startsWith('PUT')) throw lost;
+    };
+    rename(workspace, id, 'm', 'buy oat milk');
+    time += 6 * 60_000;
+    for (let i = 0; i < 5; i++) await workspace.sync({ full: true });
+    expect(calls.filter((c) => c.startsWith('PUT'))).toHaveLength(5);
+    expect(workspace.conflicts.getSnapshot().conflicts).toEqual([]);
+    expect(workspace.store.getState().tables.tasks.get(`${id}/m`)?.sync?.attempts).toBeUndefined();
+    expect(workspace.status.offline).toBe(true);
+
+    server.todos.beforeRequest = undefined;
+    const runs = jest.spyOn(SyncEngine.prototype, 'run');
+    workspace.foreground();
+    await settle();
+    expect(runs.mock.calls.map(([options]) => options.full)).toEqual([true]); // the failed ones didn't count as full
+    expect(workspace.status.offline).toBe(false);
+    expect(server.todos.objects.get(server.url('m'))!.ics).toContain('SUMMARY:buy oat milk');
+    runs.mockRestore();
+    await workspace.disconnect();
+  });
+
   it('status reports offline and auth from the scheduler', async () => {
     const { workspace } = await makeWorkspace();
     expect(workspace.status).toEqual({ offline: false, auth: false });
