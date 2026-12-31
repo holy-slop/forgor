@@ -17,6 +17,13 @@ private const val FLING = 0.5f
 internal fun fullSwipeAt(tray: Float, width: Float): Float = max(FULL * width, tray + FULL_BEYOND_TRAY * width)
 
 /**
+ * Whether an action has room for its label below its icon: whole, wrapped between words but never within one.
+ * Otherwise the icon stands alone.
+ */
+internal fun fitsLabel(longestWord: Int, maxWidth: Int, heightOfBoth: Int, maxHeight: Int): Boolean =
+  longestWord <= maxWidth && heightOfBoth <= maxHeight
+
+/**
  * What a released row does. [offset] is how much of its actions shows and [velocity] how fast that
  * grows, both in pixels and positive whichever side it is; [tray] is the actions' own width.
  */

@@ -1,6 +1,8 @@
 package expo.modules.forgorcompose
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 private const val TRAY = 160f
@@ -50,5 +52,12 @@ class SwipeMathTest {
   fun `an open tray wider than 60 percent is no full swipe yet`() {
     assertEquals(Settle.Open, settleAt(700f, fullSwipe = true, tray = 700f))
     assertEquals(Settle.Full, settleAt(900f, fullSwipe = true, tray = 700f))
+  }
+
+  @Test
+  fun `a label shows only whole`() {
+    assertTrue(fitsLabel(longestWord = 100, maxWidth = 100, heightOfBoth = 60, maxHeight = 60))
+    assertFalse(fitsLabel(longestWord = 101, maxWidth = 100, heightOfBoth = 60, maxHeight = 60))
+    assertFalse(fitsLabel(longestWord = 100, maxWidth = 100, heightOfBoth = 61, maxHeight = 60))
   }
 }

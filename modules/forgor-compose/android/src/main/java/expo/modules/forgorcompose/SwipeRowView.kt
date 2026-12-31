@@ -76,7 +76,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
@@ -422,19 +422,20 @@ private fun ActionButton(action: SwipeActionRecord, width: Int, icons: ImageLoad
       .clipToBounds(),
     contentAlignment = Alignment.Center
   ) {
-    // Laid out at its full width, so it neither wraps nor moves while the action is only partly shown.
+    // Laid out at its full width, so that nothing moves while the action is only partly shown.
     Layout(
       modifier = Modifier.clearAndSetSemantics {},
       content = {
         rememberIcon(action.icon, icons)?.let { Icon(it, null, Modifier.size(ICON_SIZE), tint) } ?: Box(Modifier)
-        Text(action.label, color = tint, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(action.label, color = tint, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
       }
     ) { (icon, label), constraints ->
-      val text = label.measure(Constraints(maxWidth = width - 2 * LABEL_GAP.roundToPx()))
+      val maxWidth = width - 2 * LABEL_GAP.roundToPx()
+      val longestWord = label.minIntrinsicWidth(Constraints.Infinity)
+      val text = label.measure(Constraints(maxWidth = maxWidth))
       val image = icon.measure(Constraints())
       val gap = if (image.height > 0) LABEL_GAP.roundToPx() else 0
-      // A low row has no room for both.
-      val both = image.height + gap + text.height <= constraints.maxHeight || image.height == 0
+      val both = image.height == 0 || fitsLabel(longestWord, maxWidth, image.height + gap + text.height, constraints.maxHeight)
       val height = if (both) image.height + gap + text.height else image.height
       layout(constraints.maxWidth, height.coerceAtMost(constraints.maxHeight)) {
         image.place((constraints.maxWidth - image.width) / 2, 0)
