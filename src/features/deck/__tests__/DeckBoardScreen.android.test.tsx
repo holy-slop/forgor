@@ -448,6 +448,26 @@ describe('typing', () => {
     expect(await screen.back()).toBe(false);
   });
 
+  test('a new card that a read-only board has refused is a card like any other afterwards', async () => {
+    const app = watchApp();
+    await show();
+    await screen.press('add-card');
+    await send('focus');
+    await send('text', 'mi');
+    await app.loseFocus();
+    await send('text', 'milk');
+    await setReadOnly();
+    await screen.back();
+    await screen.press('notice-ok');
+    await change(tx => tx.put('boards', fx.board, { ...tx.get('boards', fx.board).data, canEdit: true, canManage: true }));
+    const { id } = fx.session.cardsOf(fx.columns.todo).at(-1)!;
+    await edit(id);
+    // Emptied, a new card would go; this one keeps its title.
+    await send('text', '');
+    await screen.back();
+    expect(fx.session.card(id)?.title).toBe('mi');
+  });
+
   test.each([['a card', 'Book a studio'], ['a new card', 'a long thought']])('nor does Return take the text of %s from it, however long one waits', async (what, text) => {
     jest.useFakeTimers();
     await show();

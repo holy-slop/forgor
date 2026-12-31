@@ -271,5 +271,5 @@ export function useKeyboardHandoff(controller: TitleSource, latest: LatestList, 
     [blocked, controller, drafts, fields, fresh, latest, finishRemoval, knownTitle, isNew, endEdit, commitDraft, reconcile, edited, focusedRef, removingRef]
   );
 
-  return { drafts, retiringUid, retiring: retiring?.snapshot, editing, finish };
+  return { drafts, fresh, retiringUid, retiring: retiring?.snapshot, editing, finish };
 }

@@ -19,7 +19,7 @@ export function useCardEntryState(session: BoardSession, { onActiveFocus }: { on
   const [titles] = useState(() => new CardTitles(session));
   const { ui, readOnly } = useSyncExternalStore(titles.subscribe, titles.getSnapshot);
   const [latest] = useState((): LatestList => ({ get current() { return { state: titles.getSnapshot().ui, rows: titles.rowsIn() }; } }));
-  const { drafts, editing, finish } = useKeyboardHandoff(titles, latest);
+  const { drafts, fresh, editing, finish } = useKeyboardHandoff(titles, latest);
 
   const edited = titles.edited();
   const { uid, column } = edited ?? {};
@@ -33,6 +33,7 @@ export function useCardEntryState(session: BoardSession, { onActiveFocus }: { on
       titles.stop();
       // What a read-only board has refused.
       drafts.clear();
+      fresh.clear();
     };
     return {
       close,
@@ -46,7 +47,7 @@ export function useCardEntryState(session: BoardSession, { onActiveFocus }: { on
       /** A tap on a card's title, in any column. */
       edit(card: Card) { editing.startEditing(titles.rowOf(card).uid); },
     };
-  }, [titles, editing, finish, drafts]);
+  }, [titles, editing, finish, drafts, fresh]);
 
   // The card is gone or in another column (a sync, a move): what was typed is saved, or offered for a new card.
   // Also takes what the field handed over only when it went.
