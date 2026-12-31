@@ -4,7 +4,7 @@ import { useCallback, useMemo, useSyncExternalStore } from 'react';
 
 import type { BoardSession } from '../../data/store/boardSession';
 import type { Card, Label } from '../../model';
-import { TagPill } from '../../ui/components/TagPill';
+import { TagPills } from '../../ui/components/TagPill';
 import { formatDue } from '../../ui/dateFormat';
 import { secondaryText } from '../../ui/theme';
 import { cardLabels } from './board';
@@ -49,9 +49,7 @@ export function CardLines({ card, labels, session }: {
           ) : null}
         </HStack>
       ) : null}
-      {pills.length ? (
-        <HStack spacing={4}>{pills.map(label => <TagPill key={label.id} tag={label.title} color={label.color} />)}</HStack>
-      ) : null}
+      <TagPills tags={pills} />
     </>
   );
 }

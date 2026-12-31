@@ -54,5 +54,5 @@ export function useListRows({
     );
     return filterRows(visibleList(expanded, ready).rows, tasks, search, [state.editingUid, retiringUid]);
   }, [filtering, search, rows, tasks, state.showCompleted, state.editingUid, retiringUid, lingering, sort, draft, ready]);
-  return { rows, targets, shown, filtering };
+  return { rows, targets, shown };
 }

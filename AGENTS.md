@@ -1,4 +1,4 @@
-Forgor is an Apple-Reminders-style iOS app for Nextcloud (CalDAV task lists + Deck). v1 targets iOS 26+ in Expo Go with Expo SDK 58 and SwiftUI through `@expo/ui`: no custom native code.
+Forgor is an Apple-Reminders-style iOS app for Nextcloud (CalDAV task lists + Deck). v1 targets iOS 26+ with Expo SDK 58 and SwiftUI through `@expo/ui`, plus one small Swift add-on, `modules/native-drag`. It doesn't run in Expo Go; development happens in its own app, Forgor Dev.
 
 ## Documentation
 
@@ -12,7 +12,7 @@ Forgor is an Apple-Reminders-style iOS app for Nextcloud (CalDAV task lists + De
 | [docs/behaviour-rules.md](docs/behaviour-rules.md) | **Before changing** dates, drafts, details sheets, sorting, multi-select, Clear, local metadata, rich text or recovery |
 | [docs/conflicts.md](docs/conflicts.md) | **Before changing** sync merges or conflicts: the conflict catalogue (`#N` in code comments) and the numbered decisions |
 | [docs/ui-preferences.md](docs/ui-preferences.md) | **Before UI work**: the owner's preferences for rows, keyboard, menus, Home, tags and Deck |
-| [docs/expo-ui.md](docs/expo-ui.md) | **Before UI work**: SwiftUI List row buttons and `@expo/ui` quirks and techniques |
+| [docs/expo-ui.md](docs/expo-ui.md) | **Before UI work**: SwiftUI List row buttons, `@expo/ui` quirks and techniques, and the Swift add-on |
 | [docs/live-scripts.md](docs/live-scripts.md) | Anything touching `npm run nc:*` or the real server |
 | [docs/nextcloud-api.md](docs/nextcloud-api.md) | Wire formats and the client recovery policy |
 | [src/model/CONTRACT.md](src/model/CONTRACT.md) | The model's exact semantics |
@@ -32,7 +32,7 @@ Use `bunx` instead of `npx` if the project uses bun (`bun.lock` present).
 
 ```bash
 npx expo install <package>  # ALWAYS use instead of npm/yarn/pnpm/bun add — resolves SDK-compatible versions
-npx expo start --go              # start the dev server
+npm run dev                 # start the dev server for Forgor Dev
 npx expo lint               # lint
 npx tsc --noEmit            # typecheck
 npx expo-doctor             # diagnose dependency and config issues
@@ -47,21 +47,21 @@ Run lint and typecheck before declaring any task done.
 - The stack lives in `src/Root.tsx`: Home opens lists (`tasks:`), smart results (`smart:`) and boards (`deck:`). Boards and smart results open a card in a details sheet (`CardDetailsSheet`) over the current screen; there is no `card:` or `description` route. Search stays on Home.
 - Docs: https://docs.expo.dev/versions/v58.0.0/sdk/ui/swift-ui/navigationstack/
 
-## Expo Go and CI
+## Native code and CI
 
-Keep native configuration in `app.json` and config plugins. Never hand-edit generated native projects. Stay within Expo Go's bundled native capabilities. See [CI](docs/development.md#ci) for EAS Workflows. Use `npx eas-cli@latest <command>` for EAS CLI.
-Start Metro from a checkout containing the dependencies (see [Run in Expo Go](docs/development.md#run-in-expo-go)).
+Keep native configuration in `app.json`, `app.config.js` and config plugins. Never hand-edit generated native projects. Custom native code lives only in `modules/native-drag`. Changing it, or adding a package with native code, means the owner has to install a new Forgor Dev, so solve it in TypeScript where that works. See [CI](docs/development.md#ci) for EAS Workflows. Use `npx eas-cli@latest <command>` for EAS CLI.
+Start Metro from a checkout containing the dependencies (see [Run in Forgor Dev](docs/development.md#run-in-forgor-dev)).
 
 ## Project rules (Forgor)
 
-- **Layout.** `src/model/` (pure task model and VTODO codec), `src/data/` (the local store with its list and board sessions in `store/`, the `Workspace` in `workspace.ts`, the account connection in `account/`, the sync engine in `engine/`, the backend adapters in `backends/`, device metadata in `local/`, persistence, conflicts and the scheduler in `sync/`, the CalDAV and Deck clients, and the demo server in `demo/`), `src/platform/` (Keychain, the SQLite stores, removal of earlier versions' data, network and app state, clipboard and link opening), `src/features/<area>/` (the Nextcloud… sheet, auth, Sync Issues, Home, tasks, smart views and Deck including the TipTap DOM editor), `src/ui/` (shared theme and components), `src/Root.tsx`. Tests sit next to their modules in `__tests__/`.
-- **Purity.** `src/model/` and `src/data/` have **no UI or platform imports** (no React, React Native, `@expo/ui`, `expo-*`): the Node scripts in `scripts/` run them against the real server, so the integration checks exercise the app's own codec, engine and adapters. Platform code goes in `src/platform/`.
+- **Layout.** `src/model/` (pure task model and VTODO codec), `src/data/` (the local store with its list and board sessions in `store/`, the `Workspace` in `workspace.ts`, the account connection in `account/`, the sync engine in `engine/`, the backend adapters in `backends/`, device metadata in `local/`, persistence, conflicts and the scheduler in `sync/`, the CalDAV and Deck clients, and the demo server in `demo/`), `src/platform/` (Keychain, the SQLite stores, removal of earlier versions' data, network and app state, clipboard and link opening), `src/features/<area>/` (the Nextcloud… sheet, auth, Sync Issues, Home, tasks, smart views and Deck including the TipTap DOM editor), `src/ui/` (shared theme and components), `src/Root.tsx`, and `modules/native-drag/` (the Swift add-on with its TypeScript interface). Tests sit next to their modules in `__tests__/`; the add-on's Swift tests are in its `ios-tests/`.
+- **Purity.** `src/model/` and `src/data/` have **no UI or platform imports** (no React, React Native, `@expo/ui`, `expo-*`, `modules/`): the Node scripts in `scripts/` run them against the real server, so the integration checks exercise the app's own codec, engine and adapters. Platform code goes in `src/platform/`.
 - **TDD for `src/model/` and `src/data/`:** write the failing test first.
 - **Product rules:** no flag and no priority (the codec leaves an existing `PRIORITY` untouched; mapping every nonzero priority to a flag lost information on edit); interop with the Nextcloud Tasks web app (`RELATED-TO;RELTYPE=PARENT`, `X-APPLE-SORT-ORDER`, unknown properties survive round trips). Groups, custom smart lists and view preferences stay on the device because Nextcloud has nowhere to store them.
 - **Secrets.** Never put the Nextcloud server URL/host, credentials, tokens, tunnel URLs or personal data in commits, logs, reports, screenshots or CI. Crop the address bar from screenshots of the web apps. Credentials live only in `~/.config/nc-tasks-spike/`. Run `scripts/leak-check.sh` before every `git push`: diffs, file names and commit messages can all disclose secrets. Never send Nextcloud credentials to Expo/EAS/CI.
 - **Sign-in** is only via Nextcloud Login Flow v2; never ask for or handle a main password.
 - **Server writes** only from `scripts/` and only through `scripts/lib/testScope.ts` for CalDAV and `scripts/lib/deckScope.ts` for Deck. Allowed targets include only the list "Spike Test", a Deck board "Spike Test", and throwaway lists/boards/columns whose name starts with "Spike Test" (deleted again by the script). Everything else on the server is read-only for agents. The app itself has no write guard, so never sign the app in to the real server. See [Live scripts](docs/live-scripts.md).
-- **Testing the app:** test on the device's own store or with Use Demo Server, and never sign the app in to the real server. **Never start EAS cloud simulator sessions** (`eas simulator:*`): the plan's simulator minutes are used up. There are no automated device tests; unit tests cover the UI through the testIDs in `src/`, and the owner tests on the phone through Expo Go.
+- **Testing the app:** test on the device's own store or with Use Demo Server, and never sign the app in to the real server. **Never start EAS cloud simulator sessions** (`eas simulator:*`): the plan's simulator minutes are used up. Unit tests cover the UI through the testIDs in `src/`, the add-on's Swift code has [its own tests](docs/development.md#swift-tests) on GitHub Actions, and the owner tests on the phone in Forgor Dev.
 - **Checks before you report done:** `npx jest`, `npx tsc --noEmit`, `npx expo lint`.
 - **Before UI work** read [UI preferences](docs/ui-preferences.md) and [SwiftUI and `@expo/ui`](docs/expo-ui.md).
 - **Before changing editing, dates, sync or recovery** read [Behaviour rules](docs/behaviour-rules.md).

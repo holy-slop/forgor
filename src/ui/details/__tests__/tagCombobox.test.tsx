@@ -1,27 +1,15 @@
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot } from 'test-renderer';
 
+import type { EntryFieldProps, EntryFieldRef } from '../../../../modules/native-drag';
 import { TagCombobox } from '../TagCombobox';
 
-const mockField = { clear: jest.fn(async () => {}), blur: jest.fn(async () => {}) };
-jest.mock('@expo/ui/swift-ui', () => {
-  const { createElement, useImperativeHandle, useState } = jest.requireActual('react');
-  return new Proxy({}, {
-    // Stable for the component's life, like the native state.
-    get: (_, name: string) => name === 'useNativeState' ? (value: unknown) => useState(() => ({ value }))[0]
-      : name === 'TextField' ? ({ ref, ...props }: { ref: unknown }) => {
-        useImperativeHandle(ref, () => mockField);
-        return createElement('TextField', props);
-      }
-      : name,
-  });
-});
+jest.mock('../../../../modules/native-drag');
+jest.mock('@expo/ui/swift-ui', () => new Proxy({}, { get: (_, name: string) => name }));
 jest.mock('@expo/ui/swift-ui/modifiers', () => new Proxy({}, {
   get: (_, name: string) => name === 'shapes' ? { rectangle: () => 'rectangle' }
     : (value: unknown) => ({ name, value }),
 }));
-
-beforeEach(() => jest.clearAllMocks());
 
 const known = ['Home', 'Client, Inc', 'work'];
 function setup(
@@ -38,13 +26,14 @@ function setup(
       color={() => '#FF0000'} placeholder="Add Tag" onCreate={onCreate} />,
   ));
   const find = (id: string) => view.container.queryAll((i) => i.props.testID === id)[0]?.props;
-  const input = () => find('tag-field');
-  // What the native field does: the edit lands in the state, then `onTextChange` runs.
-  const type = (text: string) => act(() => {
-    input().text.value = text;
-    input().onTextChange(text);
-  });
-  return { view, find, input, type, onChange };
+  const input = () => find('tag-field') as Required<EntryFieldProps> & { handle: jest.Mocked<EntryFieldRef> };
+  // What the native field does: every edit is reported, and Return submits the trimmed text.
+  const type = (text: string) => act(() => input().onChangeText(text));
+  const enter = (text: string) => {
+    type(text);
+    act(() => input().onSubmit(text.trim()));
+  };
+  return { view, find, input, type, enter, onChange };
 }
 
 test('options show only while the field is focused, as full-width pill buttons', () => {
@@ -67,31 +56,31 @@ test('tapping an applied pill removes it', () => {
   expect(onChange).toHaveBeenCalledWith(['Home']);
 });
 
+test('the field counts the applied tags, does not autocorrect and closes on an empty Return', () => {
+  const { input } = setup(['Home', 'work']);
+  expect(input()).toMatchObject({ entries: 2, autocorrect: false, blurOnEmptyReturn: true, label: 'Add Tag' });
+});
+
 test('typing filters; Return applies an exact match or adds the new tag', () => {
-  const { find, input, type, onChange } = setup([]);
+  const { find, input, type, enter, onChange } = setup([]);
   act(() => input().onFocusChange(true));
   type('wor');
   expect(find('tag-option-0')).toBeDefined();
   expect(find('tag-option-1')).toBeUndefined();
-  type('HOME\n');
+  enter('HOME');
   expect(onChange).toHaveBeenLastCalledWith(['Home']);
-  // The worklet emptied the field; JS must not clear it again (see the next-letter test).
-  expect(input().text.value).toBe('');
-  expect(mockField.clear).not.toHaveBeenCalled();
-  type('#New thing\n');
+  expect(find('tag-option-2')).toBeDefined(); // the field is empty: every tag is offered again
+  enter('#New thing');
   expect(onChange).toHaveBeenLastCalledWith(['New-thing']);
-  onChange.mockClear();
-  type('\n');
-  expect(onChange).not.toHaveBeenCalled();
 });
 
 test('Return on a new name goes to onCreate when given', () => {
   const onCreate = jest.fn();
-  const { type, onChange } = setup([], onCreate);
-  type(' Urgent \n');
+  const { enter, onChange } = setup([], onCreate);
+  enter(' Urgent ');
   expect(onCreate).toHaveBeenCalledWith('Urgent');
   expect(onChange).not.toHaveBeenCalled();
-  type('work\n');
+  enter('work');
   expect(onChange).toHaveBeenCalledWith(['work']);
   expect(onCreate).toHaveBeenCalledTimes(1);
 });
@@ -99,56 +88,68 @@ test('Return on a new name goes to onCreate when given', () => {
 test("Return on 'work' when 'Work' is known but outside the top 5 applies 'Work'", () => {
   const onCreate = jest.fn();
   const top5 = () => ['homework', 'network', 'workout', 'artwork', 'framework'];
-  const { type, onChange } = setup(['Home'], undefined, top5, [...top5(), 'Work']);
-  type(' work\n');
+  const { enter, onChange } = setup(['Home'], undefined, top5, [...top5(), 'Work']);
+  enter(' work');
   expect(onChange).toHaveBeenCalledWith(['Home', 'Work']);
   const labels = setup([], onCreate, top5, [...top5(), 'Café']);
-  labels.type('cafe\n');
+  labels.enter('cafe');
   expect(labels.onChange).toHaveBeenCalledWith(['Café']);
   expect(onCreate).not.toHaveBeenCalled();
 });
 
-test('Return on an already applied tag only clears the field', () => {
-  const { input, type, onChange } = setup(['Work', 'Café', 'Home-Office'], undefined, () => [], ['Work']);
-  for (const typed of ['work\n', ' CAFE\n', '#home office\n']) {
-    type(typed);
-    expect(input().text.value).toBe('');
-  }
-  expect(mockField.clear).not.toHaveBeenCalled();
+test('Return on an already applied tag changes nothing', () => {
+  const { enter, onChange } = setup(['Work', 'Café', 'Home-Office'], undefined, () => [], ['Work']);
+  for (const typed of ['work', ' CAFE', '#home office']) enter(typed);
   expect(onChange).not.toHaveBeenCalled();
 });
 
 test('Return sends no late native clear that could wipe the next letter', () => {
-  const { find, input, type } = setup([]);
+  const { find, input, type, enter } = setup([]);
   act(() => input().onFocusChange(true));
-  type('HOME\n');
-  type('w'); // typed before an async clear() would have landed
-  expect(mockField.clear).not.toHaveBeenCalled();
-  expect(input().text.value).toBe('w');
+  enter('HOME');
+  type('w'); // typed before a clear() would have landed
+  expect(input().handle.clear).not.toHaveBeenCalled();
   expect(find('tag-option-0')).toBeDefined(); // `typed` is 'w': "work" is offered
-  // Return on an empty field ends editing, also without a native clear.
-  type('');
-  type('\n');
-  expect(mockField.blur).toHaveBeenCalled();
-  expect(mockField.clear).not.toHaveBeenCalled();
+  expect(find('tag-option-1')).toBeUndefined();
 });
 
-test('tapping an option row still clears the native field (no Return, no worklet)', () => {
+test('tapping an option row clears the native field', () => {
   const { find, input, type } = setup([]);
   act(() => input().onFocusChange(true));
   type('wor');
-  find('tag-option-0').onPress();
-  expect(mockField.clear).toHaveBeenCalledTimes(1);
+  act(() => find('tag-option-0').onPress());
+  expect(input().handle.clear).toHaveBeenCalledTimes(1);
+  expect(find('tag-option-2')).toBeDefined(); // no longer filtered
 });
 
-test('Return empties the native field in the worklet itself, before JS handles the tag', () => {
+test('tags submitted before a render are all kept', () => {
   const { input, onChange } = setup([]);
-  expect(input().onTextChange.__workletHash).toBeTruthy();
-  const text = input().text;
-  let native: unknown;
-  onChange.mockImplementation(() => { native = text.value; });
-  text.value = 'HOME\n';
-  act(() => input().onTextChange('HOME\n'));
-  expect(onChange).toHaveBeenCalledWith(['Home']);
-  expect(native).toBe('');
+  act(() => {
+    const { onSubmit } = input();
+    onSubmit('a');
+    onSubmit('b');
+    onSubmit('A');
+  });
+  expect(onChange.mock.calls).toEqual([[['a']], [['a', 'b']]]);
+});
+
+test('quick entries, a tapped option and a removed pill build on each other', () => {
+  function Sheet() {
+    const [tags, setTags] = useState(['work']);
+    return <TagCombobox testID="tag" applied={tags} onChange={setTags} options={() => ['Home']}
+      color={() => '#FF0000'} placeholder="Add Tag" />;
+  }
+  const view = createRoot();
+  act(() => view.render(<Sheet />));
+  const find = (id: string) => view.container.queryAll((i) => i.props.testID === id)[0]?.props;
+  act(() => find('tag-field').onFocusChange(true));
+  act(() => {
+    find('tag-field').onSubmit('a');
+    find('tag-option-0').onPress();
+    find('tag-remove-work').onPress();
+    find('tag-field').onSubmit('b');
+  });
+  const pills = view.container.queryAll((i) => String(i.props.testID).startsWith('tag-remove-')).map((i) => i.props.testID);
+  expect(pills).toEqual(['tag-remove-a', 'tag-remove-Home', 'tag-remove-b']);
+  expect(find('tag-field').entries).toBe(3);
 });

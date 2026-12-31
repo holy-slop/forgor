@@ -150,9 +150,11 @@ function Presentation({ env, target, onClose, onUnavailable }: SheetProps & { ta
           <SubtaskList
             subtasks={childrenOf(snap.ui.tasks, uid)}
             pending={draft.newSubtasks}
+            typed={draft.typedSubtask}
             accent={accent}
             onOpen={child => { if (active()) session.open(child); }}
-            onAdd={(title) => patch({ newSubtasks: [...draft.newSubtasks, title] })}
+            onAdd={(title) => { if (active()) session.addSubtask(title); }}
+            onType={(typedSubtask) => patch({ typedSubtask })}
           />
           <ListPicker
             value={chosen}

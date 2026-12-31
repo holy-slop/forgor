@@ -15,26 +15,27 @@ Checked on `@expo/ui` 58.2.x. Re-check on every SDK upgrade.
 
 ### Missing
 
-Focus binding (`.focused`/`FocusState`), `draggable`/`dropDestination`/drag gestures, `onKeyPress`, `.transition`, `sensoryFeedback`, `listSectionSeparator`. Scrolling a List to an off-screen draft row: the `scrollPosition(state)` and `id()` modifiers type-check on a `List` (checked in 58.2.1: `build/swift-ui/modifiers/scrollPosition.d.ts`, `List`, `ScrollView`; its docs name only `ScrollView`, lazy stacks and `scrollTargetLayout`), but natively `scrollPosition` is SwiftUI's `.scrollPosition(id:)` over a `String` id, and `List.ForEach` rows are identified by `childIdentity` (tagged with their `itemKey`, `ios/ListForEachView.swift`), not by an `id()` in the row. There is no `scrollTo`/`ScrollViewReader` equivalent. So there is no supported way to scroll a List to a row, and a draft added off screen is not scrolled into view; it keeps its place until it mounts or the entry is cancelled. `environment` takes only editMode, colorScheme, locale and timeZone.
+Focus binding (`.focused`/`FocusState`), `draggable`/`dropDestination`/drag gestures and a wrapping row (both come from [the add-on](#the-add-on-modulesnative-drag)), `onKeyPress`, `.transition`, `sensoryFeedback`, `listSectionSeparator`. Scrolling a List to an off-screen draft row: the `scrollPosition(state)` and `id()` modifiers type-check on a `List` (checked in 58.2.1: `build/swift-ui/modifiers/scrollPosition.d.ts`, `List`, `ScrollView`; its docs name only `ScrollView`, lazy stacks and `scrollTargetLayout`), but natively `scrollPosition` is SwiftUI's `.scrollPosition(id:)` over a `String` id, and `List.ForEach` rows are identified by `childIdentity` (tagged with their `itemKey`, `ios/ListForEachView.swift`), not by an `id()` in the row. There is no `scrollTo`/`ScrollViewReader` equivalent. So there is no supported way to scroll a List to a row, and a draft added off screen is not scrolled into view; it keeps its place until it appears or the entry is cancelled. `environment` takes only editMode, colorScheme, locale and timeZone.
 
 ### Behaviours that look like bugs
 
 - `Button` ignores `systemImage` unless it also has a `label`; put an `Image` child inside instead.
 - `listRowInsets` sets every edge you leave out to **0**.
-- Wrapping a row in `ContextMenu` silently disables `List.onMove` drag (long press is drag). Row actions live in swipes, menus or sheets.
+- Wrapping a row in `ContextMenu` silently disables `List.onMove` drag. A long press is for dragging, so row actions live in swipes, menus or sheets.
 - `Text` testIDs don't reach the iOS accessibility tree; `Button` testIDs do. An outer `testID` propagates to every element inside it, so put IDs on the controls themselves.
-- The recycling `List.ForEach` (the default) keys rows by slot (`index % capacity`), not by key, so a focused editor remounts (and the keyboard dips) when its index changes. Boards and Home pass `recycling={false}`. With recycling, keep rows memoised with stable callbacks or scrolling janks.
+- The recycling `List.ForEach` (the default) keys rows by slot (`index % capacity`), not by key, so a focused editor remounts (and the keyboard dips) when its index changes. Home passes `recycling={false}`. With recycling, keep rows memoised with stable callbacks or scrolling janks. Task lists and boards use `DragRows` instead.
 - `List.ForEach` adds the native `onDelete` only when `onDelete` is passed, so swipe to delete appears only then.
 - The `offset` modifier is layout-neutral: it moves the drawing, not the frame (the completion circle's 2 pt nudge uses it).
 - Toolbar items attach to **each sibling** of `Toolbar.Content` inside `<Toolbar>`: keep the screen's views in one container (a `ZStack`) beside it, or every item repeats once per sibling (doubled buttons, sheets mounted twice).
-- In Columns, the paged `TabView` wins the horizontal swipe, so swipe actions exist only in List view.
+- In Columns a horizontal swipe turns the page, so swipe actions exist only in List view.
+- Adding or removing a modifier on a `List` or `ScrollView` resets its content. Keep the modifier there and switch it off (`dragContainer`'s `enabled`).
 - Alert buttons are absent from the simulator accessibility tree, and XCTest hides the multi-select toolbar icons and reads "Done Date" / "Done Move to List": verify those with VoiceOver.
 
 ### Techniques that work
 
 - **Keyboard hand-off between rows** (`useKeyboardHandoff`, `EditableTitle`, `CardEntry`):
   - the `TextField` uses `axis="vertical"`, and a `"\n"` in `onTextChange` means Return (`onSubmit` resigns first responder);
-  - `onTextChange` is a `'worklet'` (`src/ui/returnKey.ts`, `useReturnKey`, needs `react-native-worklets`, bundled in Expo Go): `@expo/ui` runs it synchronously on the UI thread inside the native text update, so the `"\n"` is stripped (and the U+200B put back) before it is drawn; JS hears about it through `scheduleOnRN`. A plain JS `onTextChange` draws the newline and jumps back a round trip later. Every Return-submitting field (`EditableTitle`, `TagCombobox`, `FieldText`, the card title) uses it;
+  - `onTextChange` is a `'worklet'` (`src/ui/returnKey.ts`, `useReturnKey`, needs `react-native-worklets`): `@expo/ui` runs it synchronously on the UI thread inside the native text update, so the `"\n"` is stripped (and the U+200B put back) before it is drawn; JS hears about it through `scheduleOnRN`. A plain JS `onTextChange` draws the newline and jumps back a round trip later. The title fields use it: `EditableTitle` in rows, and the title in the card sheet. Add Subtask and Add Tag use the add-on's [`EntryField`](#entryfield);
   - the old field stays mounted ("retiring") until the new one reports focus, with an 800 ms fallback (`createRetirement` in `src/ui/fieldRetirement.ts`, shared by `useKeyboardHandoff` and `CardEntry`);
   - no `autoFocus`: an `onAppear` modifier calls `setSelection(end, end)` and then `focus()`, because `TextField` only applies a selection that changes after its first render; the focus report repeats `setSelection(end, end)` as a safety net;
   - an empty field holds a zero-width space (U+200B), so Backspace on an empty row is detectable and the caret sits on the text line; strip it from every value read. The placeholder is a single space, not empty.
@@ -42,7 +43,26 @@ Focus binding (`.focused`/`FocusState`), `draggable`/`dropDestination`/drag gest
 - **Title in the bar after scrolling:** `onGeometryChange` on the heading row. A module-level factory, created in a `useState` initializer, records the resting `y` and reports when the row is above it.
 - **React Compiler lint** (`react-hooks/refs`, `react-hooks/immutability`) rejects reading or writing refs during render. Read refs only inside event handlers, and build stateful handlers with a module-level factory in a `useState` initializer.
 
-### Drag and nesting
+## The add-on `modules/native-drag`
 
-- `List.ForEach onMove` only reports the gap between two rows. `applyFlatMove` maps it to a parent: a drop between a task and its first subtask nests it there; a drop next to a top-level task outdents it. It cannot make the first subtask of a task, or change a task's level where it sits; hence swipe Indent/Outdent.
-- A native `.draggable`/`.dropDestination` modifier compiled in Spike 1 but `List`'s own reorder drag took the gesture. Real drop-to-nest needs a native module and a development build (see [deferred features](features.md#limits-and-deferred-features)).
+Our own Swift code, for what `@expo/ui` can't do. The comments in `modules/native-drag/index.tsx` describe its interface. After a change to its Swift code, start the [Swift tests](development.md#swift-tests) and a [new Forgor Dev build](development.md#install-it) on its branch; neither starts by itself.
+
+### Dragging
+
+- **Why not the system's reordering.** `List.ForEach onMove` only reports the gap between two rows: no level, no other column. iOS 27's new reordering API names the column too, but no level and no empty column, and it can't turn pages. It also stops working when SwiftUI's own `dragContainer` is added (ours only shares the name). `List`'s reordering also takes the touch from `.draggable`. Home and Board Settings still use `onMove`, which is enough there.
+- **A row's button blocks an ordinary long press**, because it reacts as soon as the finger is down. `RowPress` therefore can't be prevented by other gesture recognisers.
+- **Lifting a row cancels the touch's other recognisers** (`cancelOtherGestures`). Otherwise letting go taps the row.
+- **Every row of a `DragRows` is mounted**, not only those near the screen. Give rows stable props and callbacks and memoise them (`TaskRow`, `CardRow`), or each change renders the whole list. Mounted doesn't mean on screen: use `onAppear` for that. `EditableTitle` registers its field only then, because a registered field that gets no focus ends the new row's edit.
+- **A row has one root view.** `DragRows` passes on only the first child, and that view's insets and swipe actions reach the `List`.
+- **SwiftUI's `scrollPosition` doesn't notice the page turns of a drag.** `useCardDrop` selects the column 0.5 s after the drop; selecting it while the page still turns makes it jump. The Columns view is a paging `ScrollView` (`ColumnPager`) and not a paged `TabView`, so that a drag can turn its pages.
+
+### EntryField
+
+- **Return empties the field at once.** The submitted text is then only drawn in front of the cursor until its row is there, so it moves into the row without a gap. The row is there when `entries` grows. If the entry adds nothing, the update after `onSubmit` ends the wait. After 0.5 s the text goes in any case.
+- **Don't take the text out of the field later instead.** While `text` is assigned, UIKit handles the keys that are still waiting, so with fast typing two entries were joined into one.
+- **Don't call `clear()` after a submit.** It arrives late and can delete the first letters of the next entry. It is for text that was not submitted, for example after a tap on a suggested tag.
+- `onChangeText` reports edits only, not that Return emptied the field. Reset your copy of the text in `onSubmit`.
+
+### Ending editing by a tap outside
+
+`endEditingOnTapOutside()` on a text field ends its editing when something else in the same sheet or screen is tapped; the tapped control still works. Don't use `onTapGesture` on a `Form` or `List` for this: it competes with the rows' own controls. A tap on another text field needs nothing, since the focus moves there anyway.

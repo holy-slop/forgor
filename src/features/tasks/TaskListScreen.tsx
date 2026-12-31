@@ -9,7 +9,8 @@ import {
   scrollDismissesKeyboard,
   toolbarTitleDisplayMode,
 } from '@expo/ui/swift-ui/modifiers';
-import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { dragContainer } from '../../../modules/native-drag';
 import type { LocalMeta } from '../../data/local';
 import type { VisibleRow } from '../../model';
 import { AddBubble, AddBubbleInset } from '../../ui/components/AddBubble';
@@ -21,6 +22,7 @@ import { DEFAULT_LIST_COLOR } from '../../ui/theme';
 import type { Draft } from '../home/useHome';
 import type { AccountSource, ListSource } from '../sources';
 import { TaskDetailsSheet, type DetailsTarget } from './details/TaskDetailsSheet';
+import { dropTask } from './list/dropTask';
 import { ListRowsSection } from './list/ListRowsSection';
 import { ListSettingsGate } from './list/ListSettingsGate';
 import { useListRows } from './list/useListRows';
@@ -72,7 +74,7 @@ export function TaskListScreen({
   const { readOnly } = snap;
   const dispatch = source.dispatch;
   const local = useListMeta(meta, source);
-  const { sort } = local;
+  const { sort, flush } = local;
   const notices = useNoticeQueue([
     { key: 'local', notice: local.notices[0], acknowledge: local.dismissNotice },
     {
@@ -94,7 +96,7 @@ export function TaskListScreen({
   const { batch, setBatch, moving, run: runMove, running: moveRunning } = useMoveBatch(source, account);
   // A batch is kept for Retry only while its sheet is open (a native dismissal can close it mid-move).
   if (batch && !panel && !moving) setBatch(undefined);
-  const latest = useRef({ state, rows: [] as VisibleRow[] });
+  const latest = useRef({ state, rows: [] as VisibleRow[], locked: false });
   const { drafts, retiringUid, retiring, editing } = useKeyboardHandoff(source, latest);
   const draft = activePosition(position, state.editingUid, retiringUid);
   // A later edit of a saved reminder must use the current sort.
@@ -102,41 +104,12 @@ export function TaskListScreen({
   const [lingering, linger] = useLingeringCompletion();
   const { titleInBar, onHeadingGeometry } = useTitleInBar();
   const refresh = () => sync?.().catch(() => {});
-  const { rows, targets, shown, filtering } = useListRows({
+  const { rows, targets, shown } = useListRows({
     state, retiring, retiringUid, lingering, sort, draft, ready: local.ready, search,
   });
-  useLayoutEffect(() => {
-    latest.current = { state, rows };
-  }, [state, rows]);
-  const actions = useRowActions({ controller: source, latest, targets, editing, drafts, linger, readOnly, accent });
-  const apply = useBulkApply(source, linger);
-  const ids = selection ? [...selection].filter((id) => state.tasks[id]) : [];
-  const locked = !local.ready || moving || !!details || !!panel;
-  async function open(next: Panel) {
-    if (
-      locked ||
-      moveRunning() ||
-      (!selection && !(await editing.suspend()))
-    )
-      return;
-    await local.flush();
-    if (next.kind === 'info') setIcon((await meta.getIcon(listId).catch(() => undefined)) ?? undefined);
-    setPanel(next);
-  }
-  async function openDetails(uid: string) {
-    const typed = drafts.get(uid) ?? latest.current.state.tasks[uid]?.title ?? '';
-    if (locked || (!readOnly && !typed.trim()) || !(await editing.suspend())) return;
-    await local.flush();
-    setDetails({ listId, uid });
-  }
-  function finish() {
-    editing.resume();
-    setSelection(undefined);
-  }
-  if (!local.ready) return <ListSettingsGate error={local.error} retry={local.retry} />;
-  const showBubble = !readOnly && !locked && !selection && search === undefined;
-  const editable = !readOnly && !selection && !locked;
-  const rowActions = {
+  const actions = useRowActions({ controller: source, latest, editing, drafts, linger, readOnly, accent });
+  // The rows' callbacks keep their identity, or every row of the list would render on each change.
+  const rowActions = useMemo(() => ({
     ...actions,
     submitTitle(uid: string, title: string) {
       const order = sort === 'manual' ? undefined : latest.current.rows.map(keyExtractor);
@@ -145,7 +118,39 @@ export function TaskListScreen({
       if (title.trim() && editingUid && editingUid !== uid && tasks[editingUid]?.title === '')
         setPosition({ uid: editingUid, after: uid, order });
     },
-  };
+  }), [actions, source, sort]);
+  const apply = useBulkApply(source, linger);
+  const ids = selection ? [...selection].filter((id) => state.tasks[id]) : [];
+  const locked = !local.ready || moving || !!details || !!panel;
+  useLayoutEffect(() => {
+    latest.current = { state, rows, locked };
+  }, [state, rows, locked]);
+  async function open(next: Panel) {
+    if (
+      locked ||
+      moveRunning() ||
+      (!selection && !(await editing.suspend()))
+    )
+      return;
+    await flush();
+    if (next.kind === 'info') setIcon((await meta.getIcon(listId).catch(() => undefined)) ?? undefined);
+    setPanel(next);
+  }
+  const openDetails = useCallback(async (uid: string) => {
+    const typed = drafts.get(uid) ?? latest.current.state.tasks[uid]?.title ?? '';
+    if (latest.current.locked || (!readOnly && !typed.trim()) || !(await editing.suspend())) return;
+    await flush();
+    setDetails({ listId, uid });
+  }, [drafts, editing, flush, listId, readOnly]);
+  function finish() {
+    editing.resume();
+    setSelection(undefined);
+  }
+  if (!local.ready) return <ListSettingsGate error={local.error} retry={local.retry} />;
+  const showBubble = !readOnly && !locked && !selection && search === undefined;
+  const editable = !readOnly && !selection && !locked;
+  // A drop goes between the rows as drawn: in another order or a search result that is no place in the list.
+  const draggable = editable && sort === 'manual' && search === undefined && !state.editingUid && !retiringUid;
   return (
     <Toolbar
       modifiers={[
@@ -164,16 +169,16 @@ export function TaskListScreen({
             // SwiftUI otherwise leaves a removed row on screen ~0.7 s (e.g. Backspace on an empty
             // row); a short ease-out when the row count changes removes it promptly (owner-approved).
             animation(Animation.easeOut({ duration: 0.2 }), shown.length),
+            // Always there: adding or removing it would reset the list's content.
+            dragContainer({ nesting: true, enabled: draggable, onMove: (move) => dropTask(source, rows, move) }),
           ]}
         >
           <ListHeading title={name} color={accent} onGeometry={onHeadingGeometry} />
           <ListRowsSection
             controller={source}
             shown={shown}
-            rows={rows}
             targets={targets}
             editable={editable}
-            reorderable={sort === 'manual' && !filtering}
             editingUid={state.editingUid}
             retiringUid={retiringUid}
             actions={rowActions}

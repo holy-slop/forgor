@@ -1,0 +1,62 @@
+name: Forgor Dev
+
+# Builds Forgor Dev, the development app installed beside the released one (docs/development.md).
+# Started by hand, on the branch that has the native change.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-build-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dev:
+    runs-on: macos-26-intel
+    timeout-minutes: 70
+    env:
+      APP_VARIANT: development
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: '24', cache: npm }
+      - name: Generate the iOS workspace
+        run: |
+          echo "::add-mask::$(node -p "require('./app.json').expo.ios.bundleIdentifier")"
+          npm ci
+          npx expo prebuild --platform ios --no-install
+          pod install --project-directory=ios
+      - name: Build for iPhone
+        # Without the debug dylib the app is one executable. SideStore installs it built this way;
+        # with the dylib it hasn't been tried.
+        run: |
+          xcodebuild -version
+          xcodebuild build -workspace ios/ForgorDev.xcworkspace -scheme ForgorDev \
+            -configuration Debug -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/dd" \
+            ENABLE_DEBUG_DYLIB=NO CODE_SIGNING_ALLOWED=NO > build.log 2>&1 \
+            || { grep -E 'error:' build.log | sort -u | head -40; tail -30 build.log; exit 1; }
+      - name: Package the unsigned IPA
+        run: |
+          app="$RUNNER_TEMP/dd/Build/Products/Debug-iphoneos/ForgorDev.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleSupportedPlatforms:0' "$app/Info.plist")" = iPhoneOS
+          mkdir Payload
+          ditto "$app" Payload/ForgorDev.app
+          ditto -c -k --norsrc --keepParent Payload Forgor-Dev.ipa
+      # scripts/check-release-app.sh looks for the same traces: finding them here shows that it would
+      # notice them in a release.
+      - name: Check that the development tools are there
+        run: |
+          app=Payload/ForgorDev.app
+          test -n "$(find "$app" -iname '*dev-launcher*' -o -iname '*dev-menu*' -o -iname '*DevLauncher*')"
+          nm "$app/ForgorDev" > symbols.txt
+          strings - "$app/ForgorDev" >> symbols.txt
+          grep -c EXDevLauncher symbols.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Forgor-Dev
+          path: Forgor-Dev.ipa
+          if-no-files-found: error
+          retention-days: 90

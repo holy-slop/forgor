@@ -53,9 +53,9 @@ export function useKeyboardHandoff(controller: ListSource, latest: LatestList) {
   useEffect(() => {
     if (!draftUid) return;
     const field = fields.get(draftUid);
-    // FX6 I2: a lazy List builds rows only near the viewport, so a draft added off screen has no
-    // field yet. Keep it while it is the active edit: it focuses when its row mounts, and leaving
-    // the screen discards it if blank. A once-mounted draft has its text mirrored and keeps its deadline.
+    // FX6 I2: a lazy List shows rows only near the viewport, so a draft added off screen has no
+    // field yet. Keep it while it is the active edit: it focuses when its row appears, and leaving
+    // the screen discards it if blank. Once detached, a draft has its text mirrored and keeps its deadline.
     if (!field && editingUid === draftUid && !drafts.has(draftUid)) return;
     const id = setTimeout(() => {
       const ui = controller.getSnapshot().ui;

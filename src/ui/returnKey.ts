@@ -25,11 +25,9 @@ export const ZWSP = '\u200B';
  * What the field does with Return:
  * - `title`: keep the text without the newline; an empty field keeps `ZWSP` (also put back when
  *   Backspace empties the field);
- * - `clear`: empty the field (add-a-tag, add-a-subtask rows);
- * - `keep`: keep the text without the newline;
  * - `space`: the newline becomes a space, then the text is trimmed (card title).
  */
-export type ReturnMode = 'title' | 'clear' | 'keep' | 'space';
+export type ReturnMode = 'title' | 'space';
 
 export interface LineEdit {
   /** The value held a newline: Return was pressed (or multi-line text was pasted). */
@@ -42,9 +40,7 @@ export interface LineEdit {
 export function lineEdit(value: string, mode: ReturnMode): LineEdit {
   'worklet';
   if (value.indexOf('\n') !== -1) {
-    if (mode === 'clear') return { submit: true, write: '' };
     if (mode === 'space') return { submit: true, write: value.replace(/\n/g, ' ').trim() };
-    if (mode === 'keep') return { submit: true, write: value.replace(/\n/g, '') };
     const title = value.replace(/[\n\u200B]/g, '');
     return { submit: true, write: title === '' ? ZWSP : title };
   }
@@ -64,7 +60,7 @@ function writeText(state: TextState, value: string) {
 type ScheduleOnRN = <A extends unknown[]>(fn: (...args: A) => void, ...args: A) => void;
 
 /**
- * `react-native-worklets` is in Expo Go, but its JS needs the native module, which Jest lacks.
+ * The JS of `react-native-worklets` needs its native module, which Jest lacks.
  * Without it `@expo/ui` treats the worklet as a plain JS callback (TextField/index.tsx
  * `isWorkletFunction`), and the same code then runs on the JS thread.
  */

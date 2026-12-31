@@ -2,7 +2,7 @@
 
 /**
  * The WebView half of the Deck description view: an Expo DOM component (web code: React DOM,
- * TipTap, CSS) running inside `@expo/dom-webview`, which Expo Go includes. Markdown in, read-only
+ * TipTap, CSS) running inside `@expo/dom-webview`, which comes with Expo. Markdown in, read-only
  * rich text out. Use it only through `DescriptionEditor` (the native wrapper owns the state).
  *
  * It talks to React Native only through the props below (async, JSON only). The document logic

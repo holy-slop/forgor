@@ -116,6 +116,14 @@ export const EditableTitle = memo(function EditableTitle({
     }
   }, [text]);
   const handle = useRef<NativeField | undefined>(undefined);
+  // A row far down is mounted long before the lazy List shows it. Its field registers only once it
+  // is there, because a registered field that gets no focus ends the new row's edit (the deadline).
+  const appeared = useRef(false);
+  function appear() {
+    if (appeared.current || !handle.current) return;
+    appeared.current = true;
+    registerField?.(uid, handle.current);
+  }
   const attach = useCallback(
     (native: TextFieldRef | null) => {
       field.current = native;
@@ -125,7 +133,7 @@ export const EditableTitle = memo(function EditableTitle({
         return;
       }
       handle.current = { blur: () => native.blur(), current: readNative };
-      registerField?.(uid, handle.current);
+      if (appeared.current) registerField?.(uid, handle.current);
     },
     [registerField, uid, readNative],
   );
@@ -147,6 +155,7 @@ export const EditableTitle = memo(function EditableTitle({
         onFocusChange={(focused) => {
           setFocused(focused);
           if (registerField && (!handle.current || (focused && !field.current))) return;
+          if (focused) appear();
           if (blocked?.()) {
             if (focused) field.current?.blur().catch(() => {});
             return;
@@ -171,6 +180,7 @@ export const EditableTitle = memo(function EditableTitle({
           // selection is sent first; both calls run on the main queue in this order.
           onAppear(() => {
             const native = field.current;
+            appear();
             if (!native || blocked?.() || removed.current) return;
             const end = text.value.length;
             native.setSelection(end, end).catch(() => {});

@@ -10,7 +10,17 @@ import { launchPlan } from './helpers/launch';
 /** Task 16b: card rows behave like task rows (edit the title in place, (i) for details, swipes). */
 
 const mockFields = new Map<string, EditableTitleProps>();
-const mockForEachMounts = { count: 0 };
+const mockRowListMounts = { count: 0 };
+jest.mock('../../../../modules/native-drag', () => ({
+  ...jest.requireActual('../../../../modules/native-drag/__mocks__'),
+  // A host element carrying the row keys; `mockRowListMounts` counts remounts.
+  DragRows: function DragRows({ data, children, keyExtractor }: any) {
+    const React = jest.requireActual('react');
+    React.useEffect(() => { mockRowListMounts.count++; }, []);
+    return React.createElement('DragRows', { rowKeys: data.map(keyExtractor) },
+      data.map((item: unknown) => React.createElement(React.Fragment, { key: keyExtractor(item) }, children({ item }))));
+  },
+}));
 jest.mock('../../tasks/EditableTitle', () => ({
   EditableTitle: (props: EditableTitleProps) => {
     mockFields.set(props.uid, props);
@@ -33,17 +43,6 @@ jest.mock('@expo/ui/swift-ui', () => new Proxy({
   Alert: Object.assign(({ isPresented, title, children }: any) =>
     isPresented ? jest.requireActual('react').createElement('Alert', { title }, children) : null,
     { Trigger: 'Trigger', Actions: 'Actions', Message: 'Message' }),
-  List: Object.assign((props: object) => jest.requireActual('react').createElement('List', props), {
-    // A host element carrying the row keys and `recycling`; `mockForEachMounts` counts remounts.
-    ForEach: function ForEach({ data, children, keyExtractor, recycling }: any) {
-      const React = jest.requireActual('react');
-      React.useEffect(() => { mockForEachMounts.count++; }, []);
-      return React.createElement('ForEach', { recycling, rowKeys: data.map(keyExtractor) },
-        data.map((item: unknown, index: number) =>
-          React.createElement(React.Fragment, { key: keyExtractor(item) }, children({ item, index }))));
-    },
-  }),
-  TabView: Object.assign((props: object) => jest.requireActual('react').createElement('TabView', props), { Tab: 'Tab' }),
   Toolbar: Object.assign(({ children }: React.PropsWithChildren) => children, { Content: 'Content' }),
   SwipeActions: Object.assign((props: object) => jest.requireActual('react').createElement('SwipeActions', props),
     { Actions: 'Actions' }),
@@ -233,7 +232,8 @@ test.each(['list', 'columns'] as const)('an edited row has no Done button beside
   await press('card-title-' + ids.announcement);
   expect(editors()).toHaveLength(1);
   expect(find('finish-card')).toBeUndefined();
-  const [row] = root.container.queryAll(i => i.type === 'HStack' && i.queryAll(j => j.type === 'EditableTitle').length > 0);
+  // The innermost stack: in Columns the pages sit side by side in one too.
+  const row = root.container.queryAll(i => i.type === 'HStack' && i.queryAll(j => j.type === 'EditableTitle').length > 0).at(-1)!;
   expect(row.queryAll(i => i.type === 'Button' && i.props.label === 'Done')).toHaveLength(0);
   // The (i) is the edited row's last element, after the full-width title: it stays at the trailing edge.
   const kids = row.children.filter((c): c is typeof row => typeof c !== 'string');
@@ -299,36 +299,34 @@ test('tapping another card of the column while editing hands the keyboard to it'
 // Fix round 1: one row list per column, editors keyed like their card, hand-offs across columns.
 
 /** The first column's row list (the one holding card 101 or its editor). */
-const firstList = (root: Root) => root.container.queryAll(i => i.type === 'ForEach')[0];
+const firstList = (root: Root) => root.container.queryAll(i => i.type === 'DragRows')[0];
 
 test.each(['list', 'columns'] as const)('a column keeps one row list while a title is edited (%s view)', async view => {
   const { ids, root, press, editors } = await renderBoard(view);
-  const before = { mounts: mockForEachMounts.count, recycling: firstList(root).props.recycling };
+  const mounts = mockRowListMounts.count;
   expect(firstList(root).props.rowKeys).toContain(ids.announcement);
   await press('card-title-' + ids.announcement);
   expect(editors()).toHaveLength(1);
   // The edited card's row keeps its key: the row stays, only its content becomes the editor.
   expect(firstList(root).props.rowKeys).toContain(ids.announcement);
-  expect(firstList(root).props.recycling).toBe(before.recycling);
   // A tap elsewhere (or a scroll) ends editing: the field blurs.
   const field = editors()[0];
   await act(async () => field.onBlurTitle(field.uid, field.initialTitle));
   expect(editors()).toHaveLength(0);
   expect(firstList(root).props.rowKeys).toContain(ids.announcement);
-  expect(firstList(root).props.recycling).toBe(before.recycling);
-  expect(mockForEachMounts.count).toBe(before.mounts);
+  expect(mockRowListMounts.count).toBe(mounts);
 });
 
 test('a new card entry uses the same row list as the column', async () => {
   const { ids, root, find, editors } = await renderBoard();
-  const mounts = mockForEachMounts.count;
+  const mounts = mockRowListMounts.count;
   await act(async () => find('add-card').onPress());
   expect(editors()).toHaveLength(1);
   // Return on the empty row ends editing and drops it.
   const field = editors()[0];
   await act(async () => field.onSubmitTitle(field.uid, ''));
   expect(editors()).toHaveLength(0);
-  expect(mockForEachMounts.count).toBe(mounts);
+  expect(mockRowListMounts.count).toBe(mounts);
   expect(firstList(root).props.rowKeys).toContain(ids.announcement);
 });
 

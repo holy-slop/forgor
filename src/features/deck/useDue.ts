@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 import { dueBoundary, dueChip } from './board';
 
-// A recycled row may acquire a different due date. Schedule only its next transition.
+// Renders again when the card becomes overdue, and when the app returns to the foreground, because
+// timers don't run in the background. An edit or a sync can change the due date of a row on screen.
 export function useDue(due: string | null, done: boolean) {
   const [, tick] = useState(0);
   useEffect(() => {

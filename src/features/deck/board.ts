@@ -1,3 +1,4 @@
+import type { DragMove } from '../../../modules/native-drag';
 import { normalizeColor } from '../../data/deck/dates';
 import type { BoardPrefs, LocalMeta } from '../../data/local';
 import type { BoardSession, ColumnView } from '../../data/store/boardSession';
@@ -128,6 +129,19 @@ export async function rememberSelection(meta: LocalMeta, session: BoardSession, 
 export function dropIndex(from: number, gap: number) {
   const to = gap > from ? gap - 1 : gap;
   return from === to ? undefined : to;
+}
+
+/**
+ * Where a dropped card goes: its column and its place among the column's other cards. Undefined if
+ * nothing changes, or if the card, the column or the card it should land before isn't there (any more).
+ */
+export function cardDrop(columns: readonly ColumnView[], { id, collection, before }: DragMove) {
+  const target = columns.find(column => column.id === collection);
+  if (!target || !columns.some(column => column.cards.some(card => card.id === id))) return undefined;
+  const others = target.cards.filter(card => card.id !== id);
+  const index = before === undefined ? others.length : others.findIndex(card => card.id === before);
+  if (index < 0 || target.cards[index]?.id === id) return undefined;
+  return { cardId: id, columnId: collection, index };
 }
 
 export function dueBoundary(due: string) {

@@ -12,6 +12,8 @@ export interface TaskDraft {
   tags: string[];
   /** Titles of subtasks added in the sheet, created under the task on Done. */
   newSubtasks: string[];
+  /** The text in Add Subtask that wasn't submitted yet. Done adds it too, after `newSubtasks`. */
+  typedSubtask: string;
 }
 
 export function draftFromTask(task: Task): TaskDraft {
@@ -24,8 +26,12 @@ export function draftFromTask(task: Task): TaskDraft {
     recurrence: task.recurrence,
     tags: task.tags,
     newSubtasks: [],
+    typedSubtask: '',
   };
 }
+
+const addedSubtasks = (draft: TaskDraft) =>
+  [...draft.newSubtasks, draft.typedSubtask].map((title) => title.trim()).filter(Boolean);
 
 const sameTags = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((t, i) => t === b[i]);
 
@@ -37,7 +43,7 @@ export function isDraftDirty(draft: TaskDraft): boolean {
   const opened = draftFromTask(draft.original);
   return draft.title !== opened.title || draft.notes !== opened.notes || draft.url !== opened.url
     || draft.due !== opened.due || draft.recurrence !== opened.recurrence
-    || !sameTags(draft.tags, opened.tags) || draft.newSubtasks.some((title) => title.trim() !== '');
+    || !sameTags(draft.tags, opened.tags) || addedSubtasks(draft).length > 0;
 }
 
 /**
@@ -66,10 +72,7 @@ export function applyDraft(tasks: TaskMap, uid: string, draft: TaskDraft, nowIso
     if (converted !== rule) patch.recurrence = converted;
   }
   let next = Object.keys(patch).length ? updateTask(tasks, uid, patch, nowIso) : tasks;
-  for (const sub of draft.newSubtasks) {
-    const subTitle = sub.trim();
-    if (subTitle) next = appendChild(next, uid, { title: subTitle }).tasks;
-  }
+  for (const title of addedSubtasks(draft)) next = appendChild(next, uid, { title }).tasks;
   return next;
 }
 

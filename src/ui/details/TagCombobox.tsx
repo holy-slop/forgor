@@ -1,16 +1,10 @@
-import { Button, HStack, ScrollView, Spacer, TextField, type TextFieldRef, useNativeState } from '@expo/ui/swift-ui';
-import {
-  accessibilityLabel,
-  autocorrectionDisabled,
-  buttonStyle,
-  textFieldStyle,
-  textInputAutocapitalization,
-} from '@expo/ui/swift-ui/modifiers';
-import { useRef, useState } from 'react';
+import { Button, HStack, ScrollView, Spacer } from '@expo/ui/swift-ui';
+import { accessibilityLabel, buttonStyle } from '@expo/ui/swift-ui/modifiers';
+import { useLayoutEffect, useRef, useState } from 'react';
 
+import { EntryField, type EntryFieldRef } from '../../../modules/native-drag';
 import { addTag, findTag } from '../../model';
 import { TagPill } from '../components/TagPill';
-import { useReturnKey } from '../returnKey';
 import { rowChrome, rowHitShape } from '../theme';
 
 /**
@@ -41,37 +35,36 @@ export function TagCombobox({
   known?: readonly string[];
   testID: string;
 }) {
-  const text = useNativeState('');
-  const field = useRef<TextFieldRef>(null);
+  const field = useRef<EntryFieldRef>(null);
   const [typed, setTyped] = useState('');
   const [focused, setFocused] = useState(false);
   const shown = focused ? options(typed) : [];
 
-  // An option row: the field still holds what was typed, so clear it natively too.
+  // The next tag can come before the render that shows the last one.
+  const latest = useRef(applied);
+  useLayoutEffect(() => { latest.current = applied; });
+  const change = (tags: string[]) => {
+    latest.current = tags;
+    onChange(tags);
+  };
+
+  // An option row: the field still holds what was typed.
   const apply = (tag: string) => {
-    onChange(addTag(applied, tag, true));
+    change(addTag(latest.current, tag, true));
     setTyped('');
     field.current?.clear().catch(() => {});
   };
-  // Return: the worklet has already emptied the field. A native `clear()` here would land a round
-  // trip later and could wipe the first letter of the next tag, so only the JS state is reset.
-  const submit = (input: string) => {
+  // Return: the field has emptied itself. A native `clear()` here would land a round trip later
+  // and could wipe the first letter of the next tag, so only the JS state is reset.
+  const submit = (name: string) => {
     setTyped('');
-    const name = input.trim();
-    if (!name) {
-      field.current?.blur().catch(() => {});
-      return;
-    }
-    const existing = findTag([...applied, ...known, ...options(name)], name);
-    if (existing && applied.includes(existing)) return;
-    if (existing) return onChange(addTag(applied, existing, true));
+    const tags = latest.current;
+    const existing = findTag([...tags, ...known, ...options(name)], name);
+    if (existing && tags.includes(existing)) return;
+    if (existing) return change(addTag(tags, existing, true));
     if (onCreate) onCreate(name);
-    else onChange(addTag(applied, name));
+    else change(addTag(tags, name));
   };
-  const onTextChange = useReturnKey(text, 'clear', (value, returned) => {
-    if (returned) submit(value.replace(/\n/g, ''));
-    else setTyped(value);
-  });
 
   return (
     <>
@@ -82,7 +75,7 @@ export function TagCombobox({
               <Button
                 key={tag}
                 testID={`${testID}-remove-${tag}`}
-                onPress={() => onChange(applied.filter((t) => t !== tag))}
+                onPress={() => change(latest.current.filter((t) => t !== tag))}
                 modifiers={[buttonStyle('plain'), accessibilityLabel(`Remove ${tag}`)]}
               >
                 <TagPill tag={tag} color={color(tag)} />
@@ -91,23 +84,18 @@ export function TagCombobox({
           </HStack>
         </ScrollView>
       ) : null}
-      <TextField
+      <EntryField
         ref={field}
         testID={`${testID}-field`}
-        text={text}
+        label={placeholder}
         placeholder={placeholder}
-        // A vertical-axis field inserts "\n" on Return instead of resigning: that is the submit,
-        // so the keyboard stays up while several tags are added (`useReturnKey`).
-        axis="vertical"
+        entries={applied.length}
+        autocorrect={false}
+        blurOnEmptyReturn
+        onSubmit={submit}
+        onChangeText={setTyped}
         onFocusChange={setFocused}
-        onTextChange={onTextChange}
-        modifiers={[
-          ...rowChrome(10),
-          textFieldStyle('plain'),
-          textInputAutocapitalization('never'),
-          autocorrectionDisabled(true),
-          accessibilityLabel(placeholder),
-        ]}
+        modifiers={rowChrome(10)}
       />
       {shown.map((tag, i) => (
         <Button

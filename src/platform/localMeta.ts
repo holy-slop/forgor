@@ -4,7 +4,7 @@ import { type KeyValueStore, LocalMeta } from '../data/local';
 
 /**
  * On-device storage for `LocalMeta` (list groups, smart lists, list/board preferences,
- * icon fallbacks): expo-sqlite's key-value store, which is part of Expo Go.
+ * icon fallbacks): expo-sqlite's key-value store.
  *
  * App-only: the Node scripts never import this file (they use `MemoryKeyValueStore`).
  */

@@ -7,16 +7,14 @@ import { DeckBoardScreen } from '../DeckBoardScreen';
 import { launchPlan } from './helpers/launch';
 
 /**
- * Task 16b fix round 2: a focused title field must never remount. `@expo/ui`'s recycling
- * `List.ForEach` renders rows by slot (`index % capacity`), not by key, so a row whose index
- * changes is remounted; `recycling={false}` renders rows by key. The mock below does the same.
+ * Task 16b fix round 2: a focused title field must never remount, although its row moves. A board's
+ * rows are keyed by card (`DragRows`), not by place as in `@expo/ui`'s recycling `List.ForEach`.
  */
 
 const mockFields = new Map<string, EditableTitleProps>();
 const mockHandles = new Map<string, NativeField>();
 const mockMounts: string[] = [];
-const mockSlot = ({ children }: { children: React.ReactNode }) =>
-  jest.requireActual('react').createElement('Slot', null, children);
+jest.mock('../../../../modules/native-drag');
 jest.mock('../../tasks/EditableTitle', () => ({
   // Registers a native handle like the real field, and logs mounts and unmounts.
   EditableTitle: (props: EditableTitleProps) => {
@@ -49,20 +47,6 @@ jest.mock('@expo/ui/swift-ui/modifiers', () => new Proxy({}, {
 }));
 jest.mock('@expo/ui/swift-ui', () => new Proxy({
   Alert: Object.assign(() => null, { Trigger: 'Trigger', Actions: 'Actions', Message: 'Message' }),
-  List: Object.assign((props: object) => jest.requireActual('react').createElement('List', props), {
-    // Like `@expo/ui`: recycled rows by slot index, static rows (`recycling={false}`) by key.
-    ForEach: function ForEach({ data, children, keyExtractor, recycling = true }: any) {
-      const React = jest.requireActual('react');
-      const { useRecycledRows } = jest.requireActual('../../../../node_modules/@expo/ui/build/recycling/useRecycledRows');
-      const recycled = useRecycledRows({
-        componentName: 'List.ForEach', Slot: mockSlot, data, keyExtractor, renderItem: children,
-      });
-      const rows = recycling ? recycled.rows : data.map((item: unknown, index: number) =>
-        React.createElement(mockSlot, { key: keyExtractor(item) }, children({ item, index })));
-      return React.createElement('ForEach', { recycling }, rows);
-    },
-  }),
-  TabView: Object.assign((props: object) => jest.requireActual('react').createElement('TabView', props), { Tab: 'Tab' }),
   Toolbar: Object.assign(({ children }: React.PropsWithChildren) => children, { Content: 'Content' }),
   SwipeActions: Object.assign((props: object) => jest.requireActual('react').createElement('SwipeActions', props),
     { Actions: 'Actions' }),

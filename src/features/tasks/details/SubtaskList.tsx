@@ -1,28 +1,45 @@
 import { Button, HStack, Image, Section, Spacer, Text } from '@expo/ui/swift-ui';
 import { accessibilityLabel, buttonStyle, foregroundStyle } from '@expo/ui/swift-ui/modifiers';
+import { useLayoutEffect, useRef, useState } from 'react';
 
+import { EntryField, type EntryFieldRef } from '../../../../modules/native-drag';
 import type { Task } from '../../../model';
 import { EMPTY_CIRCLE } from '../../../ui/leading';
 import { SECONDARY, rowChrome, rowHitShape, secondaryText } from '../../../ui/theme';
-import { FieldText } from './FieldText';
 
 /**
  * The task's subtasks (tap one to open its details) and an "Add Subtask" row. Subtasks typed here
- * are only listed (`pending`); they are created on Done.
+ * are only listed (`pending`); they are created on Done, and so is the text still in the field (`typed`).
  */
 export function SubtaskList({
   subtasks,
   pending,
+  typed,
   onOpen,
   onAdd,
+  onType,
   accent,
 }: {
   subtasks: readonly Task[];
   pending: readonly string[];
+  typed: string;
   onOpen: (uid: string) => void;
   onAdd: (title: string) => void;
+  onType: (text: string) => void;
   accent: string;
 }) {
+  const field = useRef<EntryFieldRef>(null);
+  // The native field reads it once, so it needn't follow every edit.
+  const [initialText] = useState(typed);
+  // The text in the native field. Return empties the field itself, and a late clear() would take
+  // what was typed since. So only text that Done added, when its move then failed, is cleared here.
+  const inField = useRef(typed);
+  useLayoutEffect(() => {
+    if (typed || !inField.current) return;
+    inField.current = '';
+    field.current?.clear().catch(() => {});
+  }, [typed]);
+
   return (
     <Section title="Subtasks">
       {subtasks.map((child) => (
@@ -49,14 +66,22 @@ export function SubtaskList({
           <Text modifiers={[secondaryText]}>{title}</Text>
         </HStack>
       ))}
-      <FieldText
+      <EntryField
+        ref={field}
         testID="subtask-input"
         label="Add subtask"
         placeholder="Add Subtask"
-        clearOnSubmit
-        onSubmitText={(text) => {
-          if (text.trim()) onAdd(text.trim());
+        entries={pending.length}
+        initialText={initialText}
+        onSubmit={(title) => {
+          inField.current = '';
+          onAdd(title);
         }}
+        onChangeText={(text) => {
+          inField.current = text;
+          onType(text);
+        }}
+        modifiers={rowChrome(10)}
       />
     </Section>
   );

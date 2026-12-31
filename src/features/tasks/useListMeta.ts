@@ -21,6 +21,10 @@ export function useListMeta(meta: LocalMeta, controller: ListSource) {
   const [ready, setReady] = useState(() => meta.listPrefs(listId) !== undefined);
   const [attempt, retryLoad] = useState(0);
   const pending = useRef(Promise.resolve());
+  // One function for the screen's life: callbacks that wait for the writes keep their identity.
+  const [flush] = useState(() => async () => {
+    await pending.current;
+  });
   const enqueue = (write: () => Promise<void>) => {
     const result = pending.current.then(write);
     pending.current = result.catch(() => notify('Could not save list settings on this device.'));
@@ -65,9 +69,7 @@ export function useListMeta(meta: LocalMeta, controller: ListSource) {
       setError(undefined);
       retryLoad((n) => n + 1);
     },
-    async flush() {
-      await pending.current;
-    },
+    flush,
     preferences(prefs: ListPrefs) {
       setSort(prefs.sort);
       controller.dispatch({ type: 'setShowCompleted', value: prefs.showCompleted });

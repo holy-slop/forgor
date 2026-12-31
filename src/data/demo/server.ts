@@ -37,7 +37,7 @@ export interface DemoFaults {
   setOnline(online: boolean): void;
   /** Calls `listener` after any change made here (the Demo menu redraws); returns the undo. */
   subscribe(listener: () => void): () => void;
-  /** The next move between lists fails once with server trouble (HTTP 503). */
+  /** The server refuses the next move of a task between lists (HTTP 403), once. */
   failNextMove(): void;
   /** The list (by its URL, `lists()`'s id) leaves the listings until the demo server is rebuilt, as if unshared elsewhere. */
   hideList(id: string): void;
@@ -212,7 +212,7 @@ export async function createDemoServer(options: DemoServerOptions): Promise<Demo
       return () => void listeners.delete(listener);
     },
     failNextMove() {
-      todos.failNextMove = new HttpError('Moving the task failed (HTTP 503)', 503);
+      todos.failNextMove = new HttpError('Moving the task failed (HTTP 403)', 403);
       tell();
     },
     hideList(id) {

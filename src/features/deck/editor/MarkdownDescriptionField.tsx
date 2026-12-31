@@ -1,11 +1,13 @@
 /**
  * Plain-Markdown editing of a Deck description: the card's description field while it is being
  * edited (`CardDescriptionField`). A SwiftUI `TextField` that grows vertically, so Return inserts
- * a newline (Markdown needs them); there is no submit. The text is never normalized: every change
- * goes to `onChange` as typed, and the caller decides what to save.
+ * a newline (Markdown needs them); there is no submit, a tap elsewhere ends editing. The text is
+ * never normalized: every change goes to `onChange` as typed, and the caller decides what to save.
  */
 import { TextField, useNativeState } from '@expo/ui/swift-ui';
 import { accessibilityLabel, autocorrectionDisabled, font, textInputAutocapitalization } from '@expo/ui/swift-ui/modifiers';
+
+import { endEditingOnTapOutside } from '../../../../modules/native-drag';
 
 interface MarkdownDescriptionFieldProps {
   /** The server text. */
@@ -43,6 +45,7 @@ function Field({ markdown, draft, placeholder, autoFocus, onChange, onFocusChang
         // Markdown syntax must stay as typed: no autocapitalisation (product rule), no autocorrect.
         textInputAutocapitalization('never'),
         autocorrectionDisabled(true),
+        endEditingOnTapOutside(),
       ]}
     />
   );

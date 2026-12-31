@@ -1,6 +1,7 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
 
+import type { DragMove } from '../../../../modules/native-drag';
 import { makeWorkspace } from '../../../data/store/__tests__/fixtures';
 import type { EditableTitleProps } from '../../tasks/EditableTitle';
 import { DeckBoardScreen } from '../DeckBoardScreen';
@@ -12,8 +13,17 @@ import { DeckBoardScreen } from '../DeckBoardScreen';
  * new card was added at the end of a column (the new row shows only after its focus round trip).
  */
 
-/** The column of each `List.ForEach` rendered (by its rows' column), in order. */
+/** The column of each `DragRows` rendered, in order. */
 const mockRendered: string[] = [];
+jest.mock('../../../../modules/native-drag', () => {
+  const actual = jest.requireActual('../../../../modules/native-drag/__mocks__');
+  return { ...actual, DragRows: (props: { collection: string }) => {
+    mockRendered.push(props.collection);
+    return actual.DragRows(props);
+  } };
+});
+/** How many `List`s were rendered: in the Columns view one per page. */
+const mockLists = { count: 0 };
 jest.mock('../../tasks/EditableTitle', () => ({
   EditableTitle: (props: EditableTitleProps) => jest.requireActual('react').createElement('EditableTitle', props),
 }));
@@ -23,7 +33,8 @@ jest.mock('react-native', () => ({
   AppState: { addEventListener: () => ({ remove() {} }) },
 }));
 jest.mock('@expo/ui/swift-ui/modifiers', () => new Proxy({}, {
-  get: (_, key) => key === 'shapes'
+  get: (_, key) => key === 'scrollPosition' ? (state: object, options: object) => ({ scrollPosition: { state, ...options } })
+    : key === 'shapes'
     ? { rectangle: () => 'rectangle', circle: () => 'circle', roundedRectangle: () => 'roundedRectangle' }
     : key === 'Animation' ? { easeOut: (value: unknown) => ({ easeOut: value }) }
     : key === 'animation' ? (curve: unknown, value: unknown) => ({ animation: value })
@@ -31,19 +42,17 @@ jest.mock('@expo/ui/swift-ui/modifiers', () => new Proxy({}, {
 }));
 jest.mock('@expo/ui/swift-ui', () => new Proxy({
   Alert: Object.assign(() => null, { Trigger: 'Trigger', Actions: 'Actions', Message: 'Message' }),
-  List: Object.assign((props: object) => jest.requireActual('react').createElement('List', props), {
-    ForEach: function ForEach({ data, children, keyExtractor }: any) {
-      const React = jest.requireActual('react');
-      mockRendered.push(data[0]?.columnId ?? data[0]?.column ?? '(empty)');
-      return React.createElement('ForEach', null, data.map((item: unknown, index: number) =>
-        React.createElement('Slot', { key: keyExtractor(item) }, children({ item, index }))));
-    },
-  }),
-  TabView: Object.assign((props: object) => jest.requireActual('react').createElement('TabView', props), { Tab: 'Tab' }),
+  List: (props: object) => {
+    mockLists.count++;
+    return jest.requireActual('react').createElement('List', props);
+  },
   Toolbar: Object.assign(({ children }: React.PropsWithChildren) => children, { Content: 'Content' }),
   SwipeActions: Object.assign((props: object) => jest.requireActual('react').createElement('SwipeActions', props),
     { Actions: 'Actions' }),
-  useNativeState: (value: string) => ({ value }),
+  useNativeState: (initial: string) => jest.requireActual('react').useState(() => {
+    const state = { value: initial, set(next: string) { state.value = next; } };
+    return state;
+  })[0],
 }, { get: (obj, key) => Reflect.get(obj, key) ?? key }));
 
 type Root = ReturnType<typeof createRoot>;
@@ -72,14 +81,18 @@ async function renderBoard(view: 'columns' | 'list' = 'columns') {
     await act(async () => { await step(); });
     return [...new Set(mockRendered)];
   };
-  return { session, ids, find, editors, rendered };
+  const position = () => root.container.queryAll(i => i.type === 'ScrollView')[0].props.modifiers
+    .find((m: object) => 'scrollPosition' in m).scrollPosition;
+  const drop = (move: DragMove) => root.container.queryAll(i => i.type === 'ScrollView')[0].props.modifiers
+    .find((m: object) => 'dragContainer' in m).dragContainer.onMove(move);
+  return { session, ids, find, editors, rendered, position, drop };
 }
 
 test('adding cards at the end of a column renders that column alone', async () => {
   const { session, ids, find, editors, rendered } = await renderBoard();
-  // The + bubble opens a new card at the end of the shown column. Every column renders once (no
-  // column can be reordered while a title is edited), and again when the entry ends.
-  expect(await rendered(() => find('add-card').onPress())).toEqual([ids.A, ids.B, ids.C]);
+  // The + bubble opens a new card at the end of the shown column. Dragging goes off on the container
+  // around all columns, so the others needn't know.
+  expect(await rendered(() => find('add-card').onPress())).toEqual([ids.A]);
   const first = editors()[0];
   await act(async () => first.onFocusTitle(first.uid));
   // Return saves the card and opens the next one below it, the focus report retires the old field.
@@ -90,7 +103,7 @@ test('adding cards at the end of a column renders that column alone', async () =
   const saved = session.cardsOf(ids.A).at(-1)!;
   expect(saved.title).toBe('New one');
   expect(await rendered(() => session.updateCard(saved.id, { description: 'Stored' }))).toEqual([ids.A]);
-  expect(await rendered(() => next.onSubmitTitle(next.uid, ''))).toEqual([ids.A, ids.B, ids.C]);
+  expect(await rendered(() => next.onSubmitTitle(next.uid, ''))).toEqual([ids.A]);
   expect(editors()).toHaveLength(0);
   expect(find('add-card')).toBeDefined();
 });
@@ -98,11 +111,35 @@ test('adding cards at the end of a column renders that column alone', async () =
 test('a card edited in one column, then a title tapped in another, renders just those two', async () => {
   const { ids, find, editors, rendered, session } = await renderBoard('list');
   const [a, b] = [session.cardsOf(ids.A)[3], session.cardsOf(ids.B)[5]];
-  expect(await rendered(() => find('card-title-' + a.id).onPress())).toEqual([ids.A, ids.B, ids.C]);
+  expect(await rendered(() => find('card-title-' + a.id).onPress())).toEqual([ids.A]);
   const field = editors()[0];
   await act(async () => field.onFocusTitle(field.uid));
   // A hand-off between columns: the old field retires in A while B's opens.
   expect(await rendered(() => find('card-title-' + b.id).onPress()).then(c => c.sort())).toEqual([ids.A, ids.B].sort());
   const target = editors().find(e => e.uid !== field.uid)!;
   expect(await rendered(() => target.onFocusTitle(target.uid))).toEqual([ids.A]);
+});
+
+test('turning the page, by a swipe or with Jump, renders no column', async () => {
+  const { ids, find, rendered, position } = await renderBoard();
+  const before = mockLists.count;
+  expect(before).toBeGreaterThanOrEqual(3);
+  expect(await rendered(() => position().onChange(ids.B))).toEqual([]);
+  expect(find('add-card').modifiers).toContainEqual({ accessibilityLabel: 'New card in B' });
+  expect(await rendered(() => find('jump-' + ids.C).onPress())).toEqual([]);
+  expect(position().state.value).toBe(ids.C);
+  expect(find('add-card').modifiers).toContainEqual({ accessibilityLabel: 'New card in C' });
+  expect(mockLists.count).toBe(before);
+});
+
+test('a drop renders the two columns it changes, and the page turn after it none', async () => {
+  const { session, ids, rendered, drop } = await renderBoard();
+  const card = session.cardsOf(ids.A)[0].id;
+  jest.useFakeTimers();
+  try {
+    expect(await rendered(() => drop({ id: card, collection: ids.B }))).toEqual([ids.A, ids.B]);
+    expect(await rendered(() => jest.advanceTimersByTime(500))).toEqual([]);
+  } finally {
+    jest.useRealTimers();
+  }
 });

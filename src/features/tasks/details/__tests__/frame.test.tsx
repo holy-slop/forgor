@@ -7,6 +7,7 @@ import { TaskDetailsSheet } from '../TaskDetailsSheet';
 
 /** Spec 14, 15, 20: the shared details frame, and the task sheet's List row at the bottom. */
 
+jest.mock('../../../../../modules/native-drag');
 jest.mock('@expo/ui/swift-ui', () => {
   const wrapper = ({ children }: any) => children;
   const Dialog = 'Dialog' as any;

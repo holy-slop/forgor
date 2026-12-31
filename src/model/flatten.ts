@@ -111,6 +111,58 @@ export function applyFlatMove(
   return drop(newParent, indexAfter(siblings, src.uid, above.uid));
 }
 
+/** Where `uid` is in `rows`: its block (`start` to `end`, exclusive), its parent and the row below the block. */
+function placeOf(rows: readonly VisibleRow[], uid: string) {
+  const start = rows.findIndex((r) => r.uid === uid);
+  if (start < 0) return undefined;
+  const { depth } = rows[start];
+  let end = start + 1;
+  while (end < rows.length && rows[end].depth > depth) end++;
+  const parent = rows.slice(0, start).reverse().find((r) => r.depth < depth)?.uid;
+  return { start, end, parent, before: rows[end]?.uid };
+}
+
+/**
+ * Moves `uid` with its subtree under `parent` (undefined: top level), directly above the visible
+ * row `before` (undefined: the end). Ids that are gone or don't fit together move nothing.
+ * See CONTRACT.md for the exact rules.
+ */
+export function moveTask(
+  tasks: TaskMap,
+  rows: readonly VisibleRow[],
+  uid: string,
+  parent: string | undefined,
+  before: string | undefined
+): TaskMap {
+  // `rows` can be older than `tasks`: lay the tasks out again, showing and collapsing the same ones.
+  const current = flattenVisible(tasks, {
+    collapsed: new Set(rows.filter((r) => r.isCollapsed).map((r) => r.uid)),
+    showCompleted: false,
+    keepVisible: new Set(rows.map((r) => r.uid)),
+  });
+  const place = placeOf(current, uid);
+  if (!place) return tasks;
+  // In place, now or as drawn: a drop there must not undo what a sync did since.
+  const inPlace = (p: typeof place | undefined) => p && p.parent === parent && p.before === before;
+  if (inPlace(place) || inPlace(placeOf(rows, uid))) return tasks;
+
+  const rest = [...current.slice(0, place.start), ...current.slice(place.end)];
+  const gap = before === undefined ? rest.length : rest.findIndex((r) => r.uid === before);
+  const parentIndex = parent === undefined ? -1 : rest.findIndex((r) => r.uid === parent);
+  if (gap < 0 || (parent !== undefined && parentIndex < 0) || parentIndex >= gap) return tasks;
+
+  // The gap must be inside the parent's subtree or right below it, and not inside a deeper one.
+  const parentRow: VisibleRow | undefined = rest[parentIndex];
+  const depth = parentRow ? parentRow.depth + 1 : 0;
+  const above = rest.slice(parentIndex + 1, gap);
+  if (above.some((r) => r.depth < depth) || rest[gap]?.depth > depth) return tasks;
+
+  const siblings = childrenOf(tasks, parent);
+  const previous = above.filter((r) => r.depth === depth).pop();
+  const index = !previous && parentRow?.isCollapsed ? siblings.length : indexAfter(siblings, uid, previous?.uid);
+  return parent === place.parent ? moveWithinParent(tasks, uid, index) : reparent(tasks, uid, parent, index);
+}
+
 /**
  * For every visible row that can be indented, the uid of the row it would go under: its
  * nearest visible sibling above it (Reminders' swipe "Indent"). A first child has none.

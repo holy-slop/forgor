@@ -5,6 +5,7 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { memo, useMemo, type ReactNode } from 'react';
 
+import { DragRows, dropZone } from '../../../modules/native-drag';
 import type { BoardSession, ColumnView } from '../../data/store/boardSession';
 import type { Card, Label } from '../../model';
 import { HeldMark } from '../../ui/components/HeldMark';
@@ -12,7 +13,7 @@ import { TagPill } from '../../ui/components/TagPill';
 import { formatDue } from '../../ui/dateFormat';
 import { rowChrome, rowHitShape, SECONDARY, secondaryText } from '../../ui/theme';
 import { useHeld } from '../conflicts/useHeldItems';
-import { cardLabels, dropIndex, rowLeading, type LeadingAction } from './board';
+import { cardLabels, rowLeading, type LeadingAction } from './board';
 import { rowKey, sameEntryFor, type CardEntry } from './CardEntry';
 import { CardLines, useCommentCount } from './CardLines';
 import { LeadingControl, type BoardColumn } from './RowLeading';
@@ -123,7 +124,7 @@ interface ColumnProps {
   actions: Actions;
   /** The board's card entry: its editors are rows of this column's list. */
   entry: CardEntry;
-  /** Board search is narrowing the cards: no reordering (a drop would land among hidden cards). */
+  /** Board search is narrowing the cards. */
   filtering?: boolean;
 }
 
@@ -138,35 +139,28 @@ function sameColumn(a: ColumnProps, b: ColumnProps): boolean {
 }
 
 /**
- * A column's rows. Always this one `List.ForEach`, whether or not a title is being edited: an
- * editor replaces its card's row under the same key, or sits between rows for a new card, so
- * starting or ending an edit never remounts the column's rows.
- *
- * `recycling={false}`, always: a recycling ForEach renders rows by slot (`index % capacity`), not
- * by key, so a focused title field whose row moved (a draft above it left, a search closed, a
- * refresh inserted cards) would remount and the keyboard would dip. Columns are short (as Home's
- * lists, which do the same).
+ * A column's rows, draggable inside the board's `dragContainer`. Always this one `DragRows`, whether
+ * or not a title is being edited: an editor replaces its card's row under the same key, or sits
+ * between rows for a new card, so starting or ending an edit never remounts the column's rows, and
+ * a focused title field whose row moves keeps the keyboard. In List view the "No cards" row takes
+ * drops for its column; in Columns the whole page does (`DeckBoardScreen`).
  */
 export const Cards = memo(function Cards({ column, actions, entry, filtering = false, columns = false }:
   ColumnProps & { columns?: boolean }) {
   const rows = entry.rows(column);
-  // No reordering while editing: the indices would count editor rows.
-  const reorder = !filtering && !entry.active && rows === column.cards;
   const held = useHeld();
   return (
     <>
       {rows.length ? null : (
-        <Text modifiers={[...rowChrome(10), secondaryText]}>{filtering ? 'No matching cards' : 'No cards'}</Text>
+        <Text modifiers={[...rowChrome(10), secondaryText, ...(columns ? [] : [dropZone(column.id, { placeholder: true })])]}>
+          {filtering ? 'No matching cards' : 'No cards'}
+        </Text>
       )}
-      <List.ForEach data={rows} keyExtractor={rowKey} recycling={false}
-        onMove={reorder ? ([from], gap) => {
-          const to = dropIndex(from, gap);
-          if (to !== undefined) actions.session.moveCard(column.cards[from].id, column.id, to);
-        } : undefined}>
+      <DragRows collection={column.id} data={rows} keyExtractor={rowKey}>
         {({ item }) => 'id' in item ? <CardRow card={item} columns={columns} actions={actions}
           held={held.card(actions.session.boardId, item.id)} />
           : entry.editor(item, column, columns ? 'columns' : 'list')}
-      </List.ForEach>
+      </DragRows>
     </>
   );
 }, (a, b) => a.columns === b.columns && sameColumn(a, b));

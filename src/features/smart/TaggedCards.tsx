@@ -6,7 +6,7 @@ import type { BoardSession, BoardSnapshot, ColumnView } from '../../data/store/b
 import { selectBoards } from '../../data/store/selectors';
 import { tagKey, type Card, type Label } from '../../model';
 import { HeldMark } from '../../ui/components/HeldMark';
-import { TagPill } from '../../ui/components/TagPill';
+import { TagPills } from '../../ui/components/TagPill';
 import { formatDue } from '../../ui/dateFormat';
 import { useQuery } from '../../ui/useQuery';
 import { rowChrome, rowHitShape, SECONDARY, secondaryText } from '../../ui/theme';
@@ -91,11 +91,7 @@ function TaggedCardRow({ card, accent, columns, labels, held, onLead, onOpen }: 
         <VStack alignment="leading" spacing={2} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' }), rowHitShape()]}>
           <Text modifiers={[foregroundStyle(done ? SECONDARY : 'primary')]}>{card.title}</Text>
           {due ? <Text modifiers={[small, overdue ? foregroundStyle('red') : secondaryText]}>{due}</Text> : null}
-          {pills.length ? (
-            <HStack spacing={4}>
-              {pills.map((label) => <TagPill key={label.id} tag={label.title} color={label.color} />)}
-            </HStack>
-          ) : null}
+          <TagPills tags={pills} />
         </VStack>
       </Button>
       {held ? <HeldMark kind="card" id={card.id} /> : null}

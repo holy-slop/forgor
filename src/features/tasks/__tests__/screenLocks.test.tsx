@@ -3,13 +3,9 @@ import { interactiveDismissDisabled } from '@expo/ui/swift-ui/modifiers';
 import { listFixture } from '../../__tests__/helpers/workspaceSource';
 import { renderList } from './helpers/listScreen';
 
+jest.mock('../../../../modules/native-drag');
 jest.mock('@expo/ui/swift-ui', () => ({
-  List: Object.assign((props: any) => jest.requireActual('react').createElement('List', props), {
-    ForEach: ({ data, children }: any) =>
-      data.map((item: any) =>
-        jest.requireActual('react').cloneElement(children({ item }), { key: item.uid }),
-      ),
-  }),
+  List: 'List',
   Toolbar: 'Toolbar',
   ZStack: 'ZStack',
   Button: 'Button',

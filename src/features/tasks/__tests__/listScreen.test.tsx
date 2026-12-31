@@ -9,11 +9,9 @@ import { renderList } from './helpers/listScreen';
 
 /** The list screen on the local store: one-off notices, List Settings' Delete List, Refresh, Clear and Move. */
 
+jest.mock('../../../../modules/native-drag');
 jest.mock('@expo/ui/swift-ui', () => ({
-  List: Object.assign((props: any) => jest.requireActual('react').createElement('List', props), {
-    ForEach: ({ data, children }: any) =>
-      data.map((item: any) => jest.requireActual('react').cloneElement(children({ item }), { key: item.uid })),
-  }),
+  List: 'List',
   Toolbar: 'Toolbar', ZStack: 'ZStack', Button: 'Button', Menu: 'Menu', Text: 'Text', Spacer: 'Spacer',
   HStack: 'HStack', Image: 'Image', VStack: 'VStack', BottomSheet: 'BottomSheet', Form: 'Form', Group: 'Group',
   Section: 'Section',

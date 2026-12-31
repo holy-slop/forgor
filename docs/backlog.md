@@ -13,4 +13,6 @@ Add a refactor or a known follow-up here with its scope and starting files (path
 - `AccountConnection.closing` is per connection: a Fast Refresh remount that makes a new connection with the demo connected doesn't wait for the old one's save and disconnect (dev only; `data/account/connection.ts` `dispose`, `restore`).
 - A re-run of Root's launch effect opens a second `Workspace` over the same store before the first one is disposed (dev only, from before the local-first rebuild; `Root.tsx`).
 - Rename the `controller` variables in the smart and tasks hooks to `source`, the name the screens' sources go by now (`features/smart/useSmartRows.tsx`, `features/tasks/`).
+- Two new card tags submitted before the New Tag page opens keep only the second, because the page holds one name (`features/deck/CardDetailsSheet.tsx` `newLabel`, `features/deck/CardLabels.tsx` `NewLabelSheet`).
+- In right-to-left layouts the entry field draws the submitted text at the left edge instead of the right (`modules/native-drag/ios/EntryField.swift` `SubmittedTextField`).
 - Remove `ConflictCenter.moveOwner` (only tests call it) together with the old-to-new id map its `resolve` reads (`data/sync/conflicts.ts`).

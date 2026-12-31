@@ -47,6 +47,19 @@ interface TaskRowProps {
   onInfo?: (uid: string) => void;
   /** The task waits on an unresolved conflict (`isHeld`): a warning symbol in the trailing area. */
   held?: boolean;
+  /**
+   * The day it is and whether the task is overdue. The row reads the clock itself; these only make it
+   * render again when its due text or colour is out of date.
+   */
+  today?: string;
+  overdue?: boolean;
+}
+
+/** `row` is a new object after every change in the list, so it is compared by what it holds. */
+function sameProps({ row: a, ...prev }: TaskRowProps, { row: b, ...next }: TaskRowProps) {
+  return a.uid === b.uid && a.depth === b.depth && a.hasChildren === b.hasChildren &&
+    a.isCollapsed === b.isCollapsed && a.task === b.task &&
+    (Object.keys({ ...prev, ...next }) as (keyof typeof prev)[]).every((key) => Object.is(prev[key], next[key]));
 }
 
 /**
@@ -207,4 +220,4 @@ export const TaskRow = memo(function TaskRow({
       <TaskSwipeActions uid={uid} depth={depth} canIndent={canIndent} actions={actions} />
     </SwipeActions>
   );
-});
+}, sameProps);
