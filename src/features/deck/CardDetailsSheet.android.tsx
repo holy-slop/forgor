@@ -41,12 +41,20 @@ function Presentation({ session, id, onClose, meta }: Omit<CardDetailsProps, 'ca
   };
   // The sheet stays for them, also when Done or Cancel was tapped before Return was heard.
   const unlessCreating = (leave: () => void) => () => { if (!newLabels.current.length) leave(); };
+  // With changes this is a confirmed Discard, which goes for the new tags too.
+  const cancel = () => {
+    if (isDirty()) {
+      newLabels.current = [];
+      setNewLabel(undefined);
+      close();
+    } else unlessCreating(close)();
+  };
   return (
     <>
       <DetailsSheetFrame
         testIDPrefix="card"
         isPresented={!closed}
-        onCancel={unlessCreating(close)}
+        onCancel={cancel}
         onDone={unlessCreating(done)}
         onDismiss={onClose}
         dirty={dirty}

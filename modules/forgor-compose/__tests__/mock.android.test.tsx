@@ -1,7 +1,7 @@
-import { act, createElement, createRef } from 'react';
+import { act, createElement, createRef, useEffect } from 'react';
 import { createRoot } from 'test-renderer';
 
-import { ReorderableList, SwipeRow, type ReorderableListHandle } from '../index';
+import { ReorderableList, Sheet, SwipeRow, type ReorderableListHandle } from '../index';
 
 jest.mock('../index');
 
@@ -31,5 +31,23 @@ test('the mock shows every row and its actions, and hands out the list props', a
   expect(onMove).toHaveBeenCalledWith(0, 2);
   await ref.current!.scrollToKey('row150');
   expect(list.scrollToKey).toHaveBeenCalledWith('row150');
+  await act(async () => root.unmount());
+});
+
+test('a sheet that is left tells onClose and onDismiss in one go, and comes back when it stays presented', async () => {
+  const told: string[] = [];
+  let mounts = 0;
+  const Content = () => { useEffect(() => { mounts++; }, []); return null; };
+  const root = createRoot();
+  const render = (isPresented: boolean) => act(async () => root.render(
+    <Sheet isPresented={isPresented} onClose={() => told.push('close')} onDismiss={() => told.push('dismiss')}><Content /></Sheet>));
+  const sheet = () => root.container.queryAll(i => i.type === 'Sheet')[0]?.props;
+  await render(true);
+  await act(async () => { sheet().leave('swipe'); expect(told).toEqual(['close', 'dismiss']); });
+  expect(sheet()).toBeDefined();
+  expect(mounts).toBe(2);
+  await render(false);
+  expect(sheet()).toBeUndefined();
+  expect(told).toEqual(['close', 'dismiss', 'dismiss']);
   await act(async () => root.unmount());
 });

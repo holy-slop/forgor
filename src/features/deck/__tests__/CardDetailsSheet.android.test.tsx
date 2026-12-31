@@ -225,6 +225,34 @@ describe('the draft', () => {
     expect(fx.session.getSnapshot().labels.filter(l => card('analytics')!.labelIds.includes(l.id)).map(l => l.title).sort()).toEqual(['Soon', 'Urgent']);
   });
 
+  test.each(['swipe', 'scrim', 'back', 'cancel'])('leaving the first of two New Tag pages by %s shows the second', async how => {
+    const leave = () => how === 'cancel' ? screen.press('cancel-new-label') : how === 'back' ? screen.back() : screen.leaveSheet(how as 'swipe');
+    await show('analytics');
+    await act(async () => screen.keyboard('card-labels-field').type('Urgent\nSoon\n'));
+    expect(textOf('new-label-title')).toBe('Urgent');
+    await leave();
+    expect(textOf('new-label-title')).toBe('Soon');
+    await leave();
+    expect(screen.has('new-label-title')).toBe(false);
+    expect(isOpen()).toBe(true);
+  });
+
+  test('Discard closes the sheet though a new tag was heard of after the question', async () => {
+    await show('analytics');
+    await type('card-title', 'Changed');
+    const field = screen.keyboard('card-labels-field');
+    field.isStalled = true;
+    field.type('Urgent\n');
+    await screen.press('card-cancel');
+    expect(isAsking()).toBe(true);
+    await act(async () => field.deliver());
+    await screen.press('card-discard');
+    expect(isAsking()).toBe(false);
+    expect(isOpen()).toBe(false);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(writes).toEqual([]);
+  });
+
   test('Back in a clean New Tag page returns to the card', async () => {
     await show();
     await screen.type('card-labels-field', 'Urgent\n');

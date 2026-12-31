@@ -126,16 +126,29 @@ export function AddField({ ref, ...props }: AddFieldProps) {
 
 export function Sheet({ isPresented, onClose, onDismiss, children }: SheetProps) {
   const { ask, onBack, handlers } = useSheetHandlers();
-  const wasPresented = useRef(false);
+  // As in the real one, a new sheet each time.
+  const [id, setId] = useState(0);
+  const isThere = useRef(false);
   const dismissed = useRef(onDismiss);
   useEffect(() => { dismissed.current = onDismiss; });
+  const finish = () => {
+    if (!isThere.current) return;
+    isThere.current = false;
+    dismissed.current?.();
+  };
   useEffect(() => {
-    if (wasPresented.current && !isPresented) dismissed.current?.();
-    wasPresented.current = isPresented;
-  }, [isPresented]);
+    if (isPresented) isThere.current = true;
+    else finish();
+  }, [isPresented, id]);
   if (!isPresented) return null;
-  const leave = (how: 'swipe' | 'back' | 'scrim') => ((how === 'back' ? onBack : undefined) ?? ask ?? onClose)();
-  return createElement('Sheet', { leave, blocked: ask !== undefined },
+  // The user closed it: both are told before anything is drawn again.
+  const hide = () => {
+    onClose();
+    finish();
+    setId(n => n + 1);
+  };
+  const leave = (how: 'swipe' | 'back' | 'scrim') => ((how === 'back' ? onBack : undefined) ?? ask ?? hide)();
+  return createElement('Sheet', { key: id, leave, blocked: ask !== undefined },
     createElement(SheetContext.Provider, { value: handlers }, children));
 }
 

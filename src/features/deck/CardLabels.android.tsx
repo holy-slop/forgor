@@ -1,10 +1,12 @@
+import { useState } from 'react';
+
 import { Sheet } from '../../../modules/forgor-compose';
 import { FormSection } from '../../ui/components/Form';
 import { TagCombobox } from '../../ui/details/TagCombobox';
 import { useColors } from '../../ui/theme';
 import type { CardLabelsProps, NewLabelProps } from './cardLabelProps';
 import { labelColorOf, labelIdsOf, labelOptions, labelTitles } from './details';
-import { LabelForm, useLabelPage } from './LabelForm';
+import { LabelForm } from './LabelForm';
 
 /** The card's Tags: the board's labels in the shared tag field. A new name goes to `onCreate`, because a label needs a colour. */
 export function CardLabels({ labels, cards, applied, current = () => applied, recent, accent, onChange, onCreate }: CardLabelsProps) {
@@ -28,11 +30,13 @@ export function CardLabels({ labels, cards, applied, current = () => applied, re
 
 /** The New Tag page over the card's sheet, shown while `name` is set. Done creates the label at once. */
 export function NewLabelSheet({ name, session, onCreated, onClose, onDismiss, alert }: NewLabelProps) {
-  const shown = useLabelPage(name);
+  // What the page keeps showing while it slides away. Another name can follow at once, without a closed page between.
+  const [shown, setShown] = useState(name);
+  if (name !== undefined && name !== shown) setShown(name);
   const { surfaceContainer } = useColors();
   return (
     <Sheet isPresented={name !== undefined} onClose={onClose} onDismiss={onDismiss} containerColor={surfaceContainer}>
-      <LabelForm key={shown.seq} initial={shown.name} session={session} onClose={onClose} alert={name !== undefined ? alert : null}
+      <LabelForm key={shown} initial={shown ?? ''} session={session} onClose={onClose} alert={name !== undefined ? alert : null}
         onDone={id => {
           onCreated(id);
           onClose();
