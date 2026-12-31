@@ -2,6 +2,7 @@ import { act, useState, type ReactElement } from 'react';
 import { createRoot } from 'test-renderer';
 
 import { androidTree } from '../../__tests__/helpers/androidTree';
+import { Badge } from '../components/Badge';
 import { BottomSearchField } from '../components/BottomSearchField';
 import { DetailToggle } from '../components/DetailToggle';
 import { FormContext, FormRow } from '../components/Form';
@@ -24,6 +25,13 @@ async function show(element: ReactElement) {
   await act(async () => root.render(element));
 }
 afterEach(() => act(async () => root.unmount()));
+
+// Compose throws on a colour it cannot read, and the store keeps '' for a list the server has no colour for.
+test.each([undefined, ''])('a badge without a colour (%p) is blue', async color => {
+  await show(<Badge icon="list.bullet" color={color} />);
+  const [box] = root.container.queryAll(i => Array.isArray(i.props.modifiers) && i.props.modifiers.some((m: { $type: string }) => m.$type === 'background'));
+  expect(box.props.modifiers).toContainEqual(expect.objectContaining({ $type: 'background', color: '#007AFF' }));
+});
 
 describe('DetailToggle', () => {
   test('the whole row is the switch', async () => {
