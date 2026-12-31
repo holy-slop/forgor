@@ -47,8 +47,28 @@ function backspace(text: string) {
 
 /** Keys that put more than a letter in: a word with its Return, and pasted lines. */
 const PASTES: Record<string, string> = { '1': 'w\n', '2': 'k\n l\n', '3': '\nm\r\n\r\nn\no' };
-/** The same, typed. In a blank row the blank line that the paste starts with is none. */
-const asTyped = (keys: string) => keys.replaceAll('1', 'w|').replaceAll('2', 'k|l').replaceAll('3', '_m|n|o').replaceAll('|_', '|').replaceAll('_', '|');
+/** The same, typed. In a blank row the blank line that the paste starts with is none, where Return would end editing. */
+function asTyped(keys: string) {
+  let typed = '';
+  /** How many characters the row has, and those above it that Backspace leads to. A row of the list has enough of them. */
+  let rows = [Infinity];
+  const press = (key: string) => {
+    typed += key;
+    const row = rows.length - 1;
+    if (key === '|') rows.push(0);
+    else if (key === '+') rows = [Infinity, 0];
+    else if (/[A-Z]/.test(key)) rows = [Infinity];
+    else if (key === '<' && rows[row] === 0) rows.length = Math.max(row, 1);
+    else if (key === '<') rows[row]--;
+    else if (key === '~') rows[row] &&= Math.max(rows[row], 3);
+    else rows[row]++;
+  };
+  for (const key of characters(keys)) {
+    if (key === '3' && rows.at(-1) !== 0) press('|');
+    characters(({ '1': 'w|', '2': 'k|l', '3': 'm|n|o' } as Record<string, string>)[key] ?? key).forEach(press);
+  }
+  return typed;
+}
 
 /** Written into titleCases.txt instead of a uid, which is another one every time. */
 let mockNames = new Map<string, string>();
@@ -719,6 +739,9 @@ const PASTED: [what: string, keys: string, stored: string, options?: Options][] 
   ['in a new row, and on', 'B|2x|y', others('Parent', '>Sub', 'Beta', 'Gamma', 'k', 'lx', 'y')],
   ['with blank lines', 'B3', others('Parent', '>Sub', 'Beta', 'Gamma', 'm', 'n', 'o')],
   ['into a blank row', 'B|3', others('Parent', '>Sub', 'Beta', 'Gamma', 'm', 'n', 'o')],
+  ['into a blank row where the keyboard corrects nothing', 'B1~3', others('Parent', '>Sub', 'Betaw', 'Gamma', 'm', 'n', 'o')],
+  ['into a row that Backspace has emptied', 'B|x<3', others('Parent', '>Sub', 'Beta', 'Gamma', 'm', 'n', 'o')],
+  ['into the row above, after Backspace', 'B1<3', others('Parent', '>Sub', 'Bet' + 'aw', 'Gamma', 'm', 'n', 'o')],
   ['two in a row', 'C32', others('Parent', '>Sub', 'Beta', 'Gamma', 'm', 'n', 'ok', 'l')],
   ['a word with its Return', 'B12', others('Parent', '>Sub', 'Betaw', 'Gamma', 'k', 'l')],
   ['back up through them', 'B3<<<<x', others('Parent', '>Sub', 'Beta', 'Gamma', 'mx', 'n')],
