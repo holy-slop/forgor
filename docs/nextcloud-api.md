@@ -1094,9 +1094,12 @@ Docs: <https://docs.nextcloud.com/server/latest/developer_manual/client_apis/Log
 2. Open `login` in the browser (`expo-web-browser`, an in-app Safari view). The user signs in and grants access there.
 3. Poll `POST <endpoint>` with `token=<token>`: **`404` until access is granted**, then `200`
    `{server, loginName, appPassword}`. The token expires after 20 minutes. Stop polling when the sheet is cancelled.
+   The `200` comes only once: a request that is aborted at that moment loses the app password, so Android
+   (`browserLogin.android.ts`) never aborts one, and revokes an app password that arrives after Cancel.
 
 - **Use the server the user typed**, not the `server` field of the poll answer.
+- Android refuses a `login` or `poll.endpoint` that isn't `https://` or names another host than the one typed.
 - The `User-Agent` of step 1 becomes the app password's name in the user's security settings
-  (`Forgor (iOS)`, `APP_USER_AGENT` in `src/data/config.ts`).
+  (`Forgor (iOS)` or `Forgor (Android)`, `APP_USER_AGENT` in `src/data/config.ts`).
 - Sign-out deletes the app password: `DELETE https://cloud.example.com/ocs/v2.php/core/apppassword` with
   `OCS-APIRequest: true` (a `401` means it is already gone), then the Keychain entry is removed.
