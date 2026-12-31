@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
@@ -165,10 +166,12 @@ class TitleFieldView(context: Context, appContext: AppContext) :
     SideEffect { focusManager = manager }
     val line = props.move.value to props.line.value
     val autoFocus = props.autoFocus.value
+    val view = LocalView.current
     LaunchedEffect(line, autoFocus) {
       if (autoFocus && line != asked) {
         asked = line
         focus.requestFocus()
+        view.bringSpokenFocus()
       }
     }
     val keyboard = LocalSoftwareKeyboardController.current
