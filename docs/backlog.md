@@ -17,7 +17,8 @@ Refactors, and faults we know of. Add an entry with its scope and starting files
 
 Accepted for now. Those about typing need JavaScript to be busy at that moment.
 
-- **Titles, while JavaScript is busy.** A title passed through with Backspace and Return is written back whole and can undo a rename from sync. After a sync deletes the row that Backspace went into, the field can show less than is stored. In flat lists and All a few rare sequences end in another row or drop the text. `CAN_LOSE` in `features/tasks/__tests__/titleTyping.android.test.tsx` names them. (`TitleLines.kt`)
+- **Titles, while JavaScript is busy.** A title passed through with Backspace and Return is written back whole and can undo a rename from sync. After a sync deletes the row that Backspace went into, the field can show less than is stored. In flat lists and All a few rare sequences end in another row or drop the text. `CAN_LOSE` in `features/tasks/__tests__/titleTyping.android.test.tsx` names them. A paste of several lines meets these more often than the same lines typed, about 1.3 to 3.5 times in three sequences with Backspace right behind the paste, also those that store fewer reminders. (`TitleLines.kt`)
+- Lines pasted at the very moment their list becomes read-only or is deleted are shown joined without a space ("onetwo"). Nothing is stored, and the text can be copied. With a space, letters typed fast across a refused Return would be parted. (`features/tasks/titleLines.ts`)
 - Swiping a sheet closed can skip the question about unsaved changes if the last letters haven't reached JavaScript. (`SheetView.kt`, `ui/details/sheetFields.ts`)
 - If two card titles were typed ahead into a column that a sync deletes, only the last is offered again. (`data/store/boardSession.ts` `recovered`)
 - After leaving a long description, the field below shifts for a few frames. (`SteadyPlace.kt`)
@@ -29,6 +30,8 @@ Accepted for now. Those about typing need JavaScript to be busy at that moment.
 
 ## iOS
 
+- Two lines pasted over a selected text that is the same as the second ("Milk", "Eggs" over "Eggs") are taken for a word with its Return and become "MilkEggs". The field doesn't report the selection from before the edit. (`ui/lineEdit.ts` `brokenText`)
+- Return in Add Tag or Add Subtask and Done right after it, while JavaScript is busy: if Done is heard first, that line is lost, as the field is empty already. Android reads such lines from the field. (`ui/details/useAddField.ts`)
 - In a smart list, a new row jumps to the end of its section when the row above leaves. Android keeps it in place. (`above` in `features/smart/sections.ts`, `features/smart/useSmartRows.tsx`)
 
 ## Refactors and follow-ups
