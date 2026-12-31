@@ -157,7 +157,6 @@ abandon() {
   # The emulator has to go even if nobody reads our messages any more.
   set +e
   trap '' HUP INT TERM PIPE
-  { true >&2; } 2>/dev/null || exec 2>/dev/null
   echo '== the start did not finish; stopping the emulator' >&2
   stop >&2 || true
   exit $status
