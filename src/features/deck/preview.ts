@@ -36,11 +36,13 @@ function inline(tokens: Token[]): string {
   }).join('');
 }
 
-function blocks(tokens: Token[]): string {
+/** `spoken`: says what a checklist only shows. */
+function blocks(tokens: Token[], spoken = false): string {
   return tokens.map(token => {
     switch (token.type) {
-      case 'list': return token.items.map((item: Tokens.ListItem) => blocks(item.tokens)).join('\n');
-      case 'blockquote': return blocks(token.tokens ?? []);
+      case 'list': return token.items.map((item: Tokens.ListItem) =>
+        (spoken && item.task ? (item.checked ? 'Done: ' : 'Not done: ') : '') + blocks(item.tokens, spoken)).join('\n');
+      case 'blockquote': return blocks(token.tokens ?? [], spoken);
       case 'table': {
         // marked drops cells beyond the header width. Preserve their visible
         // text for tables that open in the source editor.
@@ -71,7 +73,7 @@ function blocks(tokens: Token[]): string {
 }
 
 /** The text of Markdown without its marks, line by line. */
-export function preview(markdown: string, limit = 2000) {
+export function preview(markdown: string, limit = 2000, spoken = false) {
   const lexer = createLexer();
   let source = markdown.slice(0, limit);
   if (source.length < markdown.length) {
@@ -88,19 +90,38 @@ export function preview(markdown: string, limit = 2000) {
       }
     }
   }
-  const text = blocks(lexer.lex(source)).replace(/\n{3,}/g, '\n\n').trim();
+  const text = blocks(lexer.lex(source), spoken).replace(/\n{3,}/g, '\n\n').trim();
   return source.length < markdown.length ? text + '…' : text;
 }
 
-/** The links in Markdown, each once, with the text they show. */
+/** Far more than anyone writes. Android can't hand over a text of about 500,000 characters. */
+const SPOKEN_LIMIT = 100_000;
+
+/** What TalkBack says for a description. Never empty: an element without a name is passed over. */
+export const spokenText = (markdown: string) => preview(markdown, SPOKEN_LIMIT, true) || 'Description';
+
+/** The links in Markdown with the text they show, in their order. The same text with the same address counts once. */
 export function linksIn(markdown: string): { text: string; href: string }[] {
-  const links = new Map<string, string>();
+  const links = new Map<string, { text: string; href: string }>();
   dialect.walkTokens(createLexer().lex(markdown), token => {
     if (token.type !== 'link' || !token.href) return;
     const text = inline(token.tokens ?? []) || token.href;
-    if (!links.has(text)) links.set(text, token.href);
+    links.set(JSON.stringify([text, token.href]), { text, href: token.href });
   });
-  return [...links].map(([text, href]) => ({ text, href }));
+  return [...links.values()];
+}
+
+/** A name of its own for each link: its text, where it leads if others have that text, and a number if that isn't enough. */
+export function linkLabels(links: readonly { text: string; href: string }[]): string[] {
+  const used = new Set<string>();
+  return links.map(({ text, href }) => {
+    const isAlone = links.filter(link => link.text === text).length === 1;
+    const name = isAlone ? text : `${text}, ${href.replace(/^[a-z]+:(\/\/)?/i, '').split(/[/?#]/)[0]}`;
+    let label = name;
+    for (let n = 2; used.has(label); n++) label = `${name} ${n}`;
+    used.add(label);
+    return label;
+  });
 }
 
 function excerpt(text: string, budget: number) {

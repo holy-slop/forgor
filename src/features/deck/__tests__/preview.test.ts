@@ -1,7 +1,7 @@
 import { Lexer } from 'marked';
 
 import { headlessEditor } from '../editor/__tests__/headless';
-import { linksIn, preview, shortPreview } from '../preview';
+import { linkLabels, linksIn, preview, shortPreview, spokenText } from '../preview';
 
 test.each([
   ['__go__now', 'gonow'],
@@ -72,4 +72,27 @@ test('finds the links of a text once each, with what they show', () => {
   expect(linksIn('See [**Writing** tips](https://example.com/tips) and\n\n- <https://example.org>\n- [Writing tips](https://example.com/tips)\n- [nothing](<>)'))
     .toEqual([{ text: 'Writing tips', href: 'https://example.com/tips' }, { text: 'https://example.org', href: 'https://example.org' }]);
   expect(linksIn('No link')).toEqual([]);
+});
+
+test('keeps links that share a text or an address, and drops only the same link', () => {
+  expect(linksIn('[Here](https://a.example/1) [Here](https://b.example/2) [There](https://a.example/1) [Here](https://a.example/1)'))
+    .toEqual([{ text: 'Here', href: 'https://a.example/1' }, { text: 'Here', href: 'https://b.example/2' }, { text: 'There', href: 'https://a.example/1' }]);
+});
+
+test('names every link differently', () => {
+  const link = (text: string, href: string) => ({ text, href });
+  expect(linkLabels([link('Tips', 'https://a.example/1'), link('Plan', 'https://a.example/1')])).toEqual(['Tips', 'Plan']);
+  expect(linkLabels([link('Here', 'https://a.example/1'), link('Here', 'https://b.example/2'), link('Here', 'https://b.example/3'), link('Here', 'mailto:al@example.org'), link('Here, b.example 2', 'tel:1')]))
+    .toEqual(['Here, a.example', 'Here, b.example', 'Here, b.example 2', 'Here, al@example.org', 'Here, b.example 2 2']);
+});
+
+test('says for TalkBack what the checklist shows, and keeps the end of a long text', () => {
+  const source = '# Plan\n\n- [x] Collect **shots**\n- [ ] Write\n  - [x] Ask\n- Plain\n\nThen:\n\n- [x] One\n\n- [ ] Two';
+  expect(spokenText(source).split(/\n+/)).toEqual(['Plan', 'Done: Collect shots', 'Not done: Write', 'Done: Ask', 'Plain', 'Then:', 'Done: One', 'Not done: Two']);
+  expect(preview(source)).not.toContain('one:');
+  expect(spokenText('A line of the plan.\n\n'.repeat(1000) + 'The end')).toMatch(/The end$/);
+});
+
+test.each(['![](https://example.com/a.png)', '---', ' '])('has a name for TalkBack when there is no text (%p)', source => {
+  expect(spokenText(source)).toBe('Description');
 });

@@ -3,11 +3,11 @@ import { clickable, defaultMinSize, semantics, testID } from '@expo/ui/jetpack-c
 import { useMemo, useState } from 'react';
 
 import { spoken, spokenActions, unspoken } from '../../../modules/forgor-compose';
-import { openLinkNatively } from '../../platform/openLinkNatively';
+import { canOpenLink, openLinkNatively } from '../../platform/openLinkNatively';
 import { ROW_HEIGHT, rowChrome } from '../../ui/theme';
 import type { CardDescriptionProps } from './cardDescriptionProps';
 import { DescriptionEditor, MarkdownDescriptionField } from './editor';
-import { linksIn, preview } from './preview';
+import { linkLabels, linksIn, spokenText } from './preview';
 
 /**
  * A card's description, edited like a reminder's notes: rich text, and after a tap that isn't on a link its
@@ -18,11 +18,16 @@ export function CardDescriptionField({ markdown, draft, onChange, docKey, onBlur
   const isField = editing || !draft;
   // TalkBack neither gets into a WebView inside Compose nor past it. So the text is one element for it, and
   // the WebView is silent. The tap here is TalkBack's: a finger's goes to what is inside.
-  const shown = useMemo(() => isField ? [] : [
-    testID('card-description'), semantics({ contentDescription: preview(draft) }), spoken({ button: true }),
-    spokenActions(linksIn(draft).map(({ text, href }) => ({ label: 'Open ' + text, onPress: () => void openLinkNatively(href) }))),
-    clickable(() => setEditing(true), { indication: false }), unspoken(),
-  ], [isField, draft]);
+  const shown = useMemo(() => {
+    if (isField) return [];
+    const links = linksIn(draft).filter(link => canOpenLink(link.href));
+    const labels = linkLabels(links);
+    return [
+      testID('card-description'), semantics({ contentDescription: spokenText(draft) }), spoken({ button: true }),
+      spokenActions(links.map(({ href }, i) => ({ label: 'Open ' + labels[i], onPress: () => void openLinkNatively(href) }))),
+      clickable(() => setEditing(true), { indication: false }), unspoken(),
+    ];
+  }, [isField, draft]);
   return (
     <Box contentAlignment="centerStart" modifiers={[...shown, ...rowChrome(12), defaultMinSize({ minHeight: ROW_HEIGHT - 24 })]}>
       {/* The empty field is the one that is then typed in, or it would lose the keyboard. */}

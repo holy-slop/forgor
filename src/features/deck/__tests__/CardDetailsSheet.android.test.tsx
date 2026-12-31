@@ -16,7 +16,7 @@ jest.mock('expo', () => jest.requireActual('../../../__tests__/helpers/androidTr
 jest.mock('../../../../modules/forgor-compose');
 jest.mock('../../../platform/clipboard', () => ({ copyText: jest.fn() }));
 const mockOpen = jest.fn();
-jest.mock('../../../platform/openLinkNatively', () => ({ openLinkNatively: (href: string) => mockOpen(href) }));
+jest.mock('../../../platform/openLinkNatively', () => ({ ...jest.requireActual('../../../platform/openLinkNatively'), openLinkNatively: (href: string) => mockOpen(href) }));
 let mockRich: DescriptionEditorProps | undefined;
 jest.mock('../editor/DescriptionEditor', () => ({
   DescriptionEditor: (props: DescriptionEditorProps) => {
@@ -379,16 +379,16 @@ describe('the description', () => {
   });
 
   test('is one element for TalkBack, which finds nothing in a WebView here', async () => {
-    const source = '## Goal\n\nTell **everyone**, see [Tips](https://example.com/tips)';
+    const source = '## Goal\n\nTell **everyone**, see [Tips](https://example.com/tips), [Tips](https://example.org) or [this](/f/12) [that](javascript:void)';
     await show('analytics', {}, () => fx.session.updateCard(fx.cards.analytics, { description: source }));
-    expect(screen.spoken('card-description')).toMatch(/^Goal\s+Tell everyone, see Tips$/);
+    expect(screen.spoken('card-description')).toMatch(/^Goal\s+Tell everyone, see Tips, Tips or this that$/);
     expect(screen.modifier('card-description', 'spoken')).toMatchObject({ button: true });
     // What is below it stays silent.
     expect(screen.modifier('card-description', 'unspoken')).toBeDefined();
     const links = screen.modifier('card-description', 'spokenActions') as unknown as { labels: string[]; eventListener(event: object): void };
-    expect(links.labels).toEqual(['Open Tips']);
-    links.eventListener({ label: 'Open Tips' });
-    expect(mockOpen).toHaveBeenCalledWith('https://example.com/tips');
+    expect(links.labels).toEqual(['Open Tips, example.com', 'Open Tips, example.org']);
+    links.eventListener({ label: 'Open Tips, example.org' });
+    expect(mockOpen).toHaveBeenCalledWith('https://example.org');
     await screen.press('card-description');
     expect(textOf('markdown-description')).toBe(source);
     await focus('markdown-description', true);
@@ -575,4 +575,5 @@ test('TalkBack reads nothing twice, my own comments neither', async () => {
   await show();
   expect(screen.texts()).toContain('You');
   expect(screen.saidTwice()).toEqual([]);
+  expect(screen.saidNowhere()).toEqual([]);
 });

@@ -77,6 +77,9 @@ const DocumentWebView = memo(function DocumentWebView({
   );
 });
 
+/** The last wait for a WebView was in vain (`patience`), so the next text needn't wait as long. */
+let noneCame = false;
+
 /** Give it a new `key` for a new document, so that it starts over: native preview, estimated height. */
 export function DescriptionView({ markdown, docKey, placeholder, onPress, testID, previewStyle, textZoom, patience }: DescriptionEditorProps & {
   /** The text style of the WebView's body, for the native preview. */
@@ -111,10 +114,17 @@ export function DescriptionView({ markdown, docKey, placeholder, onPress, testID
   });
   const onPressText = useCallback(async () => press.current?.(), []);
 
-  const [isLate, setLate] = useState(false);
+  const [isLate, setLate] = useState(patience !== undefined && noneCame);
   useEffect(() => {
-    if (ready || patience === undefined) return;
-    const timer = setTimeout(() => setLate(true), patience);
+    if (patience === undefined) return;
+    if (ready) {
+      noneCame = false;
+      return;
+    }
+    const timer = setTimeout(() => {
+      noneCame = true;
+      setLate(true);
+    }, patience);
     return () => clearTimeout(timer);
   }, [ready, patience]);
 
@@ -124,7 +134,7 @@ export function DescriptionView({ markdown, docKey, placeholder, onPress, testID
       dynamicTypeRamp="body"
       style={previewStyle}
       {...(patience === undefined ? { pointerEvents: 'none' as const } : { onPress })}>
-      {(markdown && (isLate ? preview(markdown, Infinity) : shortPreview(markdown))) || placeholder || ''}
+      {(markdown && (isLate ? preview(markdown, Infinity) || markdown : shortPreview(markdown))) || placeholder || ''}
     </Text>
   );
 

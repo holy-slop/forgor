@@ -64,9 +64,18 @@ it('shows the whole text, in its lines, when no WebView comes', async () => {
     expect(shown.props.pointerEvents).not.toBe('none');
     await act(async () => (shown.props.onClick ?? shown.props.onPress)({ nativeEvent: {} }));
     expect(press).toHaveBeenCalledTimes(1);
-    // A slow one may still come.
-    await act(async () => dom().onReady('A'));
+    // Nor will one come for the next text, after an edit.
+    await act(async () => root.render(<DescriptionEditor docKey="B" markdown={markdown} testID="doc" onPress={press} />));
+    expect(text()).toMatch(/The end$/);
+    // A slow one may still come. Then the next is worth waiting for again.
+    await act(async () => jest.advanceTimersByTime(500));
+    await act(async () => dom().onReady('B'));
     expect(text()).toBe('');
+    await act(async () => root.render(<DescriptionEditor docKey="C" markdown={markdown} testID="doc" />));
+    expect(text()).toMatch(/…$/);
+    await act(async () => root.render(<DescriptionEditor docKey="D" markdown="![](a.png)" testID="doc" />));
+    await act(async () => jest.advanceTimersByTime(4000));
+    expect(text()).toBe('![](a.png)');
     await act(async () => root.unmount());
   } finally {
     jest.useRealTimers();
