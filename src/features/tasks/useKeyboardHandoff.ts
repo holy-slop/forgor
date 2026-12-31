@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Task } from '../../model';
-import type { ListSource } from '../sources';
-import type { EditedRow, LatestList, TitleEditing } from './handoffTypes';
+import type { EditedRow, LatestList, TitleEditing, TitleSource } from './handoffTypes';
 import { useCommitOnLeave, useTypedTitles } from './useTypedTitles';
 import { createRetirement, RETIRE_FALLBACK_MS } from '../../ui/fieldRetirement';
 
@@ -20,7 +19,7 @@ export type { LatestList, NativeField, TitleEditing } from './handoffTypes';
  * Leaving the list ends editing: the typed text is kept (a blank row goes), and the list does not
  * reopen with a row in edit mode (the list's session outlives the screen).
  */
-export function useKeyboardHandoff(controller: ListSource, latest: LatestList, { onSave }: {
+export function useKeyboardHandoff(controller: TitleSource, latest: LatestList, { onSave }: {
   /** Android is about to store the titles being typed while editing goes on. */
   onSave?: () => void;
 } = {}) {
@@ -51,7 +50,7 @@ export function useKeyboardHandoff(controller: ListSource, latest: LatestList, {
     if (title.trim() && controller.dispatch({ type: 'rename', uid, title })) drafts.delete(uid);
   }, [controller, drafts, knownTitle]);
 
-  useCommitOnLeave({ controller, drafts, fields, fresh, knownTitle, isNew, endEdit, removingRef, focusedRef, setRetiring, onSave });
+  const finish = useCommitOnLeave({ controller, drafts, fields, fresh, knownTitle, isNew, endEdit, removingRef, focusedRef, setRetiring, onSave });
 
   useEffect(() => {
     if (!draftUid) return;
@@ -272,5 +271,5 @@ export function useKeyboardHandoff(controller: ListSource, latest: LatestList, {
     [blocked, controller, drafts, fields, fresh, latest, finishRemoval, knownTitle, isNew, endEdit, commitDraft, reconcile, edited, focusedRef, removingRef]
   );
 
-  return { drafts, retiringUid, retiring: retiring?.snapshot, editing };
+  return { drafts, retiringUid, retiring: retiring?.snapshot, editing, finish };
 }

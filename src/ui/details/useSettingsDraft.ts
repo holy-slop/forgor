@@ -44,6 +44,8 @@ export interface SettingsSheetProps {
    * sheet then asks before it closes, as it does for the draft itself; on iOS swiping it away discards both.
    */
   dirty?: boolean;
+  /** Android: a page of a sheet that has others. Back leads to the one before, as Cancel does, but asks first when something was changed. */
+  nested?: boolean;
   /** The list is in edit mode, so `children` with `List.ForEach onMove` show drag handles. */
   editMode?: boolean;
   /** Accent of the header buttons and controls. */

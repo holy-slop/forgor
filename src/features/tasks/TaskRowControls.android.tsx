@@ -14,6 +14,8 @@ import { ROW_SIDE_INSET, useColors } from '../../ui/theme';
 export const ROW_GAP = 10;
 /** Between the circle and the title, 12 in all, and between the controls at the end. */
 const INNER_GAP = 6;
+/** Around the symbol before the title. */
+export const LEADING_PADDING = [ROW_SIDE_INSET, ROW_GAP, INNER_GAP, ROW_GAP] as const;
 /** Around a control at the end: 44 dp wide with its symbol, and as high as the row. */
 const END_GAP = 12;
 /** What the row itself leaves free at the end, so that the last symbol ends at `ROW_SIDE_INSET`. */
@@ -35,7 +37,7 @@ export function CompletionCircle({ uid, title, completed, color, onToggle, testI
     <Box modifiers={[
       testID(id ?? `check-${uid}`),
       semantics({ contentDescription: label ?? (completed ? `Mark “${title}” as not completed` : `Complete “${title}”`) }),
-      toggleable(completed, onToggle, { role: 'checkbox' }), padding(ROW_SIDE_INSET, ROW_GAP, INNER_GAP, ROW_GAP), useLeadingAlignment(),
+      toggleable(completed, onToggle, { role: 'checkbox' }), padding(...LEADING_PADDING), useLeadingAlignment(),
     ]}>
       <Glyph name={completed ? 'largecircle.fill.circle' : 'circle'} size={LEADING_SIZE} tint={completed ? color : EMPTY_CIRCLE} />
     </Box>
@@ -45,7 +47,7 @@ export function CompletionCircle({ uid, title, completed, color, onToggle, testI
 /** Selection mode's circle in place of the completion circle: same size and place. */
 export function SelectionCircle({ selected, color }: { selected?: boolean; color: string }) {
   return (
-    <Box modifiers={[padding(ROW_SIDE_INSET, ROW_GAP, INNER_GAP, ROW_GAP), useLeadingAlignment()]}>
+    <Box modifiers={[padding(...LEADING_PADDING), useLeadingAlignment()]}>
       <Glyph name={selected ? 'checkmark.circle.fill' : 'circle'} size={LEADING_SIZE} tint={color} />
     </Box>
   );

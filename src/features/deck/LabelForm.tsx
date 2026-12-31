@@ -22,10 +22,12 @@ export function useLabelPage(name: string | undefined) {
  * creates a tag named as typed; with it Done renames and recolours that tag. Either way the board
  * changes at once and `onDone` gets the tag's id. A name another tag has keeps Done off.
  */
-export function LabelForm({ initial, label, session, onDone, onClose, alert }: {
+export function LabelForm({ initial, label, session, nested, onDone, onClose, alert }: {
   initial: string;
   label?: Label;
   session: BoardSession;
+  /** Android: a page among others in its sheet (`SettingsSheetProps`). */
+  nested?: boolean;
   onDone(labelId: string): void;
   onClose(): void;
   alert?: ReactNode;
@@ -35,7 +37,7 @@ export function LabelForm({ initial, label, session, onDone, onClose, alert }: {
   const start = displayColor(label?.color ?? board.color);
   const duplicate = labelIdsOf(labels.filter((l) => l.id !== label?.id), [title]).length > 0;
   return (
-    <SettingsSheet title={label ? 'Edit Tag' : 'New Tag'} name={initial} color={start} badge="tag.fill"
+    <SettingsSheet nested={nested} title={label ? 'Edit Tag' : 'New Tag'} name={initial} color={start} badge="tag.fill"
       placeholder="Tag Name" autoFocus swatches={TAG_SWATCHES} tint={displayColor(board.color)}
       saveDisabled={duplicate} note={duplicate ? 'A tag with this name already exists.' : undefined}
       footer={alert} onCancel={onClose} onChange={(draft) => setTitle(draft.name.trim())}

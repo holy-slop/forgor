@@ -2,13 +2,14 @@ import { Box, Column, Row, Shape, Text, TextField, useNativeState } from '@expo/
 import {
   background, clickable, clip, fillMaxSize, fillMaxWidth, height, padding, semantics, Shapes, size, testID, weight,
 } from '@expo/ui/jetpack-compose/modifiers';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactElement } from 'react';
 
 import { spoken } from '../../../modules/forgor-compose';
 import { Badge } from '../components/Badge';
 import { FormContext, FormRow, FormSection } from '../components/Form';
 import { Glyph } from '../components/Glyph';
 import { badgeInk, useColors } from '../theme';
+import { useBack } from '../useBack';
 import { ColorDialog } from './ColorDialog';
 import { SheetBody, SheetHeader } from './DetailsSheetFrame';
 import { LIST_ICONS, LIST_SWATCHES } from './settingsOptions';
@@ -38,8 +39,11 @@ const spokenIcon = (icon: string) => icon.replace(/\.fill$/, '').replaceAll('.',
  */
 export function SettingsSheet({
   title, name, color, icon, badge, badgeColor, placeholder, autoFocus = false, swatches = LIST_SWATCHES, saveDisabled = false,
-  note, error, disabled: blocked = false, dirty = false, tint, footer, testIDs, onChange, onSave, onCancel, children,
-}: SettingsSheetProps) {
+  note, error, disabled: blocked = false, dirty = false, tint, footer, testIDs, nested = false, onChange, onSave, onCancel, body, children,
+}: SettingsSheetProps & {
+  /** Instead of `children`, for a page that is a scrolling list of its own: gets the badge, name and colours as its first row. */
+  body?(head: ReactElement): ReactElement;
+}) {
   const field = useNativeState(name);
   const { ids, draft, changed, update, accent, preview, off, save } = useSettingsDraft({
     name, color, icon, badge, badgeColor, saveDisabled, disabled: blocked, testIDs, onChange, onSave,
@@ -47,54 +51,60 @@ export function SettingsSheet({
   const [custom, setCustom] = useState(false);
   const colors = useColors();
   const form = useMemo(() => ({ disabled: blocked, tint }), [blocked, tint]);
+  useBack(nested && !changed && !dirty, onCancel);
   const isSwatch = swatches.some(([, hex]) => hex.toUpperCase() === draft.color.toUpperCase());
+  const head = (
+    <>
+      <Column horizontalAlignment="center" verticalArrangement={{ spacedBy: 16 }} modifiers={[fillMaxWidth(), padding(0, 4, 0, 0)]}>
+        {preview ? <Badge icon={preview} color={accent} size={80} glyphSize={44} /> : null}
+        <TextField value={field} autoFocus={autoFocus} singleLine enabled={!blocked} onValueChange={value => update({ name: value })}
+          textStyle={{ textAlign: 'center', fontSize: 22, fontWeight: '600', color: colors.onSurface }}
+          keyboardOptions={{ capitalization: 'none', imeAction: 'done' }}
+          shape={Shape.RoundedCorner({ cornerRadii: FIELD_CORNERS })}
+          colors={{
+            focusedContainerColor: colors.surfaceBright, unfocusedContainerColor: colors.surfaceBright,
+            disabledContainerColor: colors.surfaceBright, focusedIndicatorColor: 'transparent',
+            unfocusedIndicatorColor: 'transparent', disabledIndicatorColor: 'transparent', cursorColor: accent,
+          }}
+          modifiers={[testID(ids.name), semantics({ contentDescription: placeholder }), fillMaxWidth()]}>
+          <TextField.Placeholder>
+            <Text color={colors.onSurfaceVariant} style={{ fontSize: 22, textAlign: 'center' }} modifiers={[fillMaxWidth(), spoken({ hidden: true })]}>
+              {placeholder}
+            </Text>
+          </TextField.Placeholder>
+        </TextField>
+        {note ? <Text color={colors.onSurfaceVariant} style={{ typography: 'bodySmall', textAlign: 'center' }}>{note}</Text> : null}
+        {/* In here: as a section of its own it would move those below, and a field in them would lose the keyboard. */}
+        {error ? (
+          <FormContext.Provider value={ENABLED}><FormSection><FormRow label={error} role="destructive" /></FormSection></FormContext.Provider>
+        ) : null}
+      </Column>
+      {color !== undefined ? (
+        <FormSection>
+          <Column verticalArrangement={{ spacedBy: 4 }} modifiers={[fillMaxWidth(), padding(8, 12, 8, 4)]}>
+            {[0, 6].map(start => (
+              <Row key={start} modifiers={[fillMaxWidth()]}>
+                {swatches.slice(start, start + 6).map(([label, hex]) => (
+                  <Swatch key={hex} testID={ids.swatch + label} label={label} hex={hex} disabled={blocked}
+                    selected={draft.color.toUpperCase() === hex.toUpperCase()} onPress={() => update({ color: hex })} />
+                ))}
+              </Row>
+            ))}
+          </Column>
+          <FormRow label="Custom Colour" testID={ids.color} value={isSwatch ? undefined : draft.color.toUpperCase()}
+            leading={<Glyph name="paintpalette" />} onPress={() => setCustom(true)}
+            trailing={isSwatch ? undefined : <Box modifiers={[size(24, 24), clip(Shapes.Circle), background(draft.color)]} />} />
+        </FormSection>
+      ) : null}
+    </>
+  );
   return (
     <Column modifiers={[fillMaxSize()]}>
       <SheetHeader title={title} dirty={false} guarded={changed || dirty} onCancel={onCancel} doneDisabled={off} onDone={save}
         testIDs={{ cancel: ids.cancel, done: ids.save, discard: ids.cancel + '-discard', keep: ids.cancel + '-keep' }} />
       <FormContext.Provider value={form}>
-        <SheetBody>
-          <Column horizontalAlignment="center" verticalArrangement={{ spacedBy: 16 }} modifiers={[fillMaxWidth(), padding(0, 4, 0, 0)]}>
-            {preview ? <Badge icon={preview} color={accent} size={80} glyphSize={44} /> : null}
-            <TextField value={field} autoFocus={autoFocus} singleLine enabled={!blocked} onValueChange={value => update({ name: value })}
-              textStyle={{ textAlign: 'center', fontSize: 22, fontWeight: '600', color: colors.onSurface }}
-              keyboardOptions={{ capitalization: 'none', imeAction: 'done' }}
-              shape={Shape.RoundedCorner({ cornerRadii: FIELD_CORNERS })}
-              colors={{
-                focusedContainerColor: colors.surfaceBright, unfocusedContainerColor: colors.surfaceBright,
-                disabledContainerColor: colors.surfaceBright, focusedIndicatorColor: 'transparent',
-                unfocusedIndicatorColor: 'transparent', disabledIndicatorColor: 'transparent', cursorColor: accent,
-              }}
-              modifiers={[testID(ids.name), semantics({ contentDescription: placeholder }), fillMaxWidth()]}>
-              <TextField.Placeholder>
-                <Text color={colors.onSurfaceVariant} style={{ fontSize: 22, textAlign: 'center' }} modifiers={[fillMaxWidth(), spoken({ hidden: true })]}>
-                  {placeholder}
-                </Text>
-              </TextField.Placeholder>
-            </TextField>
-            {note ? <Text color={colors.onSurfaceVariant} style={{ typography: 'bodySmall', textAlign: 'center' }}>{note}</Text> : null}
-            {/* In here: as a section of its own it would move those below, and a field in them would lose the keyboard. */}
-            {error ? (
-              <FormContext.Provider value={ENABLED}><FormSection><FormRow label={error} role="destructive" /></FormSection></FormContext.Provider>
-            ) : null}
-          </Column>
-          {color !== undefined ? (
-            <FormSection>
-              <Column verticalArrangement={{ spacedBy: 4 }} modifiers={[fillMaxWidth(), padding(8, 12, 8, 4)]}>
-                {[0, 6].map(start => (
-                  <Row key={start} modifiers={[fillMaxWidth()]}>
-                    {swatches.slice(start, start + 6).map(([label, hex]) => (
-                      <Swatch key={hex} testID={ids.swatch + label} label={label} hex={hex} disabled={blocked}
-                        selected={draft.color.toUpperCase() === hex.toUpperCase()} onPress={() => update({ color: hex })} />
-                    ))}
-                  </Row>
-                ))}
-              </Column>
-              <FormRow label="Custom Colour" testID={ids.color} value={isSwatch ? undefined : draft.color.toUpperCase()}
-                leading={<Glyph name="paintpalette" />} onPress={() => setCustom(true)}
-                trailing={isSwatch ? undefined : <Box modifiers={[size(24, 24), clip(Shapes.Circle), background(draft.color)]} />} />
-            </FormSection>
-          ) : null}
+        {body ? body(<Column verticalArrangement={{ spacedBy: 16 }}>{head}</Column>) : <SheetBody>
+          {head}
           {icon !== undefined ? (
             <FormSection>
               <Column modifiers={[fillMaxWidth(), padding(8, 8, 8, 8)]}>
@@ -118,7 +128,7 @@ export function SettingsSheet({
             </FormSection>
           ) : null}
           {children}
-        </SheetBody>
+        </SheetBody>}
       </FormContext.Provider>
       {custom ? <ColorDialog color={draft.color} onPick={hex => update({ color: hex })} onClose={() => setCustom(false)} /> : null}
       {footer}

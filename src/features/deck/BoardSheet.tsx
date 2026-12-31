@@ -3,19 +3,11 @@ import { accessibilityLabel, font, listStyle, padding, tint } from '@expo/ui/swi
 
 import { useEditingActivity } from '../../ui/editingActivity';
 import { rowChrome } from '../../ui/theme';
-import type { Actions, Panel } from './boardProps';
+import type { BoardSheetProps } from './boardProps';
 
 export type { Panel } from './boardProps';
 
-interface Props {
-  alert?: React.ReactNode;
-  panel: Panel | null;
-  show: (panel: Panel | null) => void;
-  actions: Actions;
-  select: (id: string) => void;
-}
-
-export function BoardSheet({ alert, panel, show, actions, select }: Props) {
+export function BoardSheet({ alert, panel, show, actions, select }: BoardSheetProps) {
   const { session, accent, layout } = actions;
   // The conflict editor doesn't open over an open sheet.
   useEditingActivity(!!panel);

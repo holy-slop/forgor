@@ -1,35 +1,26 @@
 import { HStack, Image, Text } from '@expo/ui/swift-ui';
 import { font, foregroundStyle, lineLimit } from '@expo/ui/swift-ui/modifiers';
-import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { useMemo } from 'react';
 
-import type { BoardSession } from '../../data/store/boardSession';
-import type { Card, Label } from '../../model';
 import { TagPill } from '../../ui/components/TagPill';
 import { formatDue } from '../../ui/dateFormat';
 import { secondaryText } from '../../ui/theme';
 import { cardLabels } from './board';
+import type { CardLinesProps } from './boardProps';
 import { shortPreview } from './preview';
+import { useCommentCount } from './useCommentCount';
 import { useDue } from './useDue';
 
-const small = font({ textStyle: 'footnote' });
+export { useCommentCount } from './useCommentCount';
 
-/** How many comments the card has; re-renders only when that number changes. */
-export function useCommentCount(session: BoardSession, cardId: string) {
-  const count = useCallback(() => session.comments(cardId).length, [session, cardId]);
-  return useSyncExternalStore(session.subscribe, count);
-}
+const small = font({ textStyle: 'footnote' });
 
 /**
  * A card row's secondary lines, in a task row's order and size: the description where a task's
  * notes go, the due line (with the comment count, as a task's repeat icon), then the label pills.
  * Shared by the card row and the row whose title is being edited.
  */
-export function CardLines({ card, labels, session }: {
-  card: Card;
-  /** The board's labels (the card's are picked by id). */
-  labels: readonly Label[];
-  session: BoardSession;
-}) {
+export function CardLines({ card, labels, session }: CardLinesProps) {
   const commentsCount = useCommentCount(session, card.id);
   const pills = useMemo(() => cardLabels(card, labels), [card, labels]);
   const description = useMemo(() => shortPreview(card.description), [card.description]);

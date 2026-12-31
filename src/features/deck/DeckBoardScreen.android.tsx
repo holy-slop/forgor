@@ -1,18 +1,174 @@
-import { useSyncExternalStore } from 'react';
+import { Box, Column, HorizontalPager, Row, Surface, Shape, Text, type HorizontalPagerHandle } from '@expo/ui/jetpack-compose';
+import {
+  align, background, clip, fillMaxSize, fillMaxWidth, padding, semantics, Shapes, size, testID, weight, type ModifierConfig,
+} from '@expo/ui/jetpack-compose/modifiers';
+import { useEffect, useRef, type ReactNode } from 'react';
 
-import type { LocalMeta } from '../../data/local';
-import type { BoardSession } from '../../data/store/boardSession';
-import { NotYetScreen } from '../../ui/components/NotYet';
+import { Sheet, spoken, systemBarsPadding, turnedOff } from '../../../modules/forgor-compose';
+import type { ColumnView } from '../../data/store/boardSession';
+import { AddBubble, BUBBLE } from '../../ui/components/AddBubble';
+import { BarButton } from '../../ui/components/BarButton';
+import { BottomSearchField } from '../../ui/components/BottomSearchField';
+import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
+import { Menu, MenuItem } from '../../ui/components/Menu';
+import { Refreshable } from '../../ui/components/Refreshable';
+import { EmptyState, LoadingState } from '../../ui/components/States';
+import { useGoBack } from '../../ui/navigation';
+import { Screen, ScreenEnd } from '../../ui/Screen';
+import { ROW_SIDE_INSET, useColors } from '../../ui/theme';
+import { useBack } from '../../ui/useBack';
+import { pageDots } from './board';
+import type { BoardProps } from './boardProps';
+import { BoardSettings } from './BoardSettings';
+import { BoardSheet } from './BoardSheet';
+import { Cards, ColumnHeader } from './Cards';
+import { useBoardScreen } from './useBoardScreen';
 
-/** Stands in until the board screen has its Android view; the props are iOS's. */
-export function DeckBoardScreen({ session }: {
-  active: boolean;
-  session: BoardSession;
-  meta: LocalMeta;
-  onOpen: (board: string, card: string) => void;
-  sync?: () => Promise<void>;
-  deleteBoard?: () => void;
+/** Lifts the page dots level with the centre of the + button. */
+const DOTS_BOTTOM = 32;
+
+/** Which column is shown: at most five dots, sliding along, then with the position in words. */
+export function PageDots({ count, current, modifiers = [] }: { count: number; current: number; modifiers?: ModifierConfig[] }) {
+  const { onSurface, outlineVariant, surfaceContainerHigh } = useColors();
+  const dots = pageDots(count, current);
+  const position = `${current + 1} of ${count}`;
+  return (
+    <Box modifiers={modifiers}>
+      <Surface color={surfaceContainerHigh} contentColor={onSurface}
+        shape={Shape.RoundedCorner({ cornerRadii: { topStart: 12, topEnd: 12, bottomStart: 12, bottomEnd: 12 } })}
+        modifiers={[testID('board-pages'), semantics({ contentDescription: 'Page ' + position })]}>
+        <Row verticalAlignment="center" horizontalArrangement={{ spacedBy: 6 }} modifiers={[padding(10, 6, 10, 6)]}>
+          {dots.length < count ? <Text style={{ typography: 'labelSmall' }} modifiers={[spoken({ hidden: true })]}>{position}</Text> : null}
+          {dots.map(index => (
+            <Box key={index} modifiers={[size(8, 8), clip(Shapes.Circle), background(index === current ? onSurface : outlineVariant)]} />
+          ))}
+        </Row>
+      </Surface>
+    </Box>
+  );
+}
+
+/**
+ * One page per column. The board's selected column leads: a swipe selects the page it goes to as soon as that
+ * is the nearer one, and another selection (Jump, a column added or deleted before it) moves the pager.
+ */
+function Pages({ columns, current, select, children }: {
+  columns: readonly ColumnView[]; current: ColumnView; select(id: string): void; children(column: ColumnView): ReactNode;
 }) {
-  const { board } = useSyncExternalStore(session.subscribe, session.getSnapshot);
-  return <NotYetScreen title={board.title} />;
+  const pager = useRef<HorizontalPagerHandle>(null);
+  const index = columns.findIndex(column => column.id === current.id);
+  /** Where the pager is or is going, and the column there. */
+  const at = useRef({ index, id: current.id });
+  /** Moving by itself: the pages it passes are not the user's choice. */
+  const isJumping = useRef(false);
+  useEffect(() => {
+    const from = at.current;
+    if (from.index === index && from.id === current.id) return;
+    at.current = { index, id: current.id };
+    if (from.index === index) return;
+    // The same column in another place shows no movement.
+    const isSame = from.id === current.id;
+    isJumping.current = !isSame;
+    const move = isSame ? pager.current?.scrollToPage(index) : pager.current?.animateScrollToPage(index);
+    // The user can stop it with a finger.
+    move?.catch(() => {}).finally(() => { isJumping.current = false; });
+  }, [index, current.id]);
+  const settle = (page: number) => {
+    const column = columns[page];
+    if (!column || column.id === at.current.id) return;
+    at.current = { index: page, id: column.id };
+    select(column.id);
+  };
+  return (
+    <HorizontalPager ref={pager} initialPage={index} modifiers={[testID('board-pager'), weight(1), fillMaxWidth()]}
+      onCurrentPageChange={page => { if (!isJumping.current) settle(page); }}
+      onSettledPageChange={page => { if (!isJumping.current) settle(page); }}>
+      {columns.map(column => <Column key={column.id} modifiers={[fillMaxSize()]}>{children(column)}</Column>)}
+    </HorizontalPager>
+  );
+}
+
+export function DeckBoardScreen(props: BoardProps) {
+  const { session, active, deleteBoard } = props;
+  const {
+    board, columns, accent, removed, panel, show, settings, setSettings, openSettings, search, setSearch, searchKey, openSearch,
+    filtering, shown, alert, removal, entry, editing, view, setView, select, current, target, refresh, actions, ready, showBubble,
+  } = useBoardScreen(props);
+  const { titleInBar, onFirstRowVisibleChange } = useTitleInBar();
+  const { surfaceContainer } = useColors();
+  const goBack = useGoBack();
+  // The search field takes Back before.
+  useBack(!!editing && search === undefined, entry.close);
+  const { readOnly } = entry;
+  const inColumns = view === 'columns';
+
+  const addColumn = readOnly ? (
+    <EmptyState symbol="rectangle.stack" title="No Columns" message="This board has no columns yet." />
+  ) : (
+    <EmptyState symbol="rectangle.stack.badge.plus" title="Add Column" message="Create a column to hold cards."
+      color={accent} action={{ label: 'Add Column', testID: 'add-column', onPress: () => openSettings('Add Column') }} />
+  );
+  const list = { actions, entry, filtering, view, end: <ScreenEnd />, bottomInset: readOnly ? 0 : BUBBLE };
+  return (
+    <Screen
+      title={board.title}
+      titleVisible={inColumns || titleInBar}
+      onBack={() => { entry.close(); goBack(); }}
+      actions={
+        <>
+          <BarButton icon={inColumns ? 'list.bullet' : 'rectangle.split.3x1'} label={inColumns ? 'Show as List' : 'Show as Columns'}
+            testID="view-switch" enabled={ready} onPress={() => setView(inColumns ? 'list' : 'columns')} />
+          <BarButton icon="magnifyingglass" label="Search this board" testID="board-search" enabled={ready} onPress={openSearch} />
+          <Menu trigger={open => <BarButton icon="ellipsis" label="Board options" testID="board-menu" onPress={open} />}>
+            {board.canManage ? <MenuItem label="Board Settings" testID="board-settings" icon="gearshape" onPress={() => openSettings('main')} /> : null}
+            <MenuItem label="Refresh" testID="board-refresh" icon="arrow.clockwise" onPress={() => void refresh()} />
+          </Menu>
+        </>
+      }
+      search={search !== undefined ? (
+        <BottomSearchField key={searchKey} query={search} placeholder={'Search ' + board.title} onChange={setSearch} onCancel={() => setSearch(undefined)} />
+      ) : undefined}
+      floating={showBubble && target && !readOnly ? (
+        <AddBubble testID="add-card" label={'New card in ' + target.title} color={accent} onPress={() => entry.start(target.id)} />
+      ) : undefined}
+    >
+      <Box modifiers={[fillMaxSize(), ...(removed ? [turnedOff(true)] : [])]}>
+        {!ready ? <LoadingState color={accent} fill /> : inColumns && current ? (
+          <Column modifiers={[fillMaxSize()]}>
+            <Row verticalAlignment="center" modifiers={[fillMaxWidth(), padding(ROW_SIDE_INSET, 0, 4, 0)]}>
+              <Box modifiers={[weight(1)]}><ColumnHeader title={current.title} accent={accent} /></Box>
+              <Menu trigger={open => <BarButton icon="rectangle.stack" label="Jump to column" testID="jump-menu" tint={accent} onPress={open} />}>
+                {columns.map(({ id, title }) => (
+                  <MenuItem key={id} label={title} testID={'jump-' + id} accessibilityLabel={'Go to ' + title} selected={id === current.id}
+                    onPress={() => select(id)} />
+                ))}
+              </Menu>
+            </Row>
+            <Pages columns={shown} current={current} select={select}>
+              {column => <Refreshable onRefresh={refresh}><Cards {...list} columns={[column]} /></Refreshable>}
+            </Pages>
+          </Column>
+        ) : (
+          <Refreshable onRefresh={refresh}>
+            <Cards {...list} columns={shown} heading={<ListHeading title={board.title} color={accent} />}
+              end={columns.length ? list.end : <Column>{addColumn}{list.end}</Column>} onFirstRowVisibleChange={onFirstRowVisibleChange} />
+          </Refreshable>
+        )}
+      </Box>
+      {/* Hidden while typing, like the + button: the keyboard would lift them over the row being edited. */}
+      {ready && inColumns && current && columns.length > 1 && !editing && search === undefined ? (
+        <PageDots count={columns.length} current={columns.indexOf(current)}
+          modifiers={[align('bottomCenter'), systemBarsPadding({ bottom: true }), padding(0, 0, 0, DOTS_BOTTOM)]} />
+      ) : null}
+      <BoardSheet panel={panel} show={show} actions={actions} select={select} alert={active ? alert : null} />
+      <Sheet isPresented={!!settings} onClose={() => setSettings(undefined)} containerColor={surfaceContainer}>
+        {settings ? (
+          <BoardSettings session={session} start={settings === 'main' ? undefined : settings} deleteBoard={deleteBoard}
+            onClose={() => setSettings(undefined)} alert={active ? alert : null} />
+        ) : null}
+      </Sheet>
+      {active && !panel && !settings ? alert : null}
+      {removal.alert}
+    </Screen>
+  );
 }

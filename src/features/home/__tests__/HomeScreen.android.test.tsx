@@ -382,8 +382,19 @@ test('what later tasks bring says so', async () => {
   expect(screen.texts()).toContain('Nextcloud');
   expect(await screen.back()).toBe(true);
   expect(screen.all('Sheet')).toEqual([]);
+});
+
+test('Edit mode opens Board Settings, whose Done renames the board and whose Delete Board takes it from Home', async () => {
+  await show();
   await screen.press('home-menu');
   await screen.press('home-edit-start');
   await screen.press('deck-' + ids.Launch);
-  expect(screen.texts('not-yet')).toContain('Not on Android yet');
+  await screen.type('settings-name', 'Lift-off');
+  await screen.press('settings-save');
+  expect(screen.texts('deck-' + ids.Launch)).toContain('Lift-off');
+  await screen.press('deck-' + ids.Launch);
+  await screen.press('delete-board');
+  await screen.press('deck-confirm');
+  expect(screen.all('Sheet')).toEqual([]);
+  expect(screen.has('deck-' + ids.Launch)).toBe(false);
 });

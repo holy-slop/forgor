@@ -8,7 +8,11 @@ import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { createList } from '../../../data/store/lists';
 import { MemorySyncStore } from '../../../data/sync/store';
 import { Workspace } from '../../../data/workspace';
+import { createBoard } from '../../../data/store/boards';
+import type { BoardSession } from '../../../data/store/boardSession';
 import { localDayOf, type VisibleRow } from '../../../model';
+import { CardTitles } from '../../deck/cardTitles';
+import { CardTitle, useCardEntry } from '../../deck/CardEntry';
 import { sectionsFor, type Pin, type Section } from '../../smart/sections';
 import { useSmartRows } from '../../smart/useSmartRows';
 import { accountSourceOf, type AccountSource } from '../../sources';
@@ -64,6 +68,18 @@ jest.mock('../titleLines', () => {
 /** The title that the field showed in a row when the user left it, unless it was blank. */
 let mockSeen: { lines: TitleLines; id: string; title: string; isOpen?: boolean }[] = [];
 const mockUidOf = ({ lines, id }: { lines: TitleLines; id: string }) => lines['made'].get(id) ?? id;
+
+/** The rows of the board on the screen. */
+let mockBoard: CardTitles;
+jest.mock('../../deck/cardTitles', () => {
+  const actual = jest.requireActual('../../deck/cardTitles');
+  return { ...actual, CardTitles: class extends actual.CardTitles {
+    constructor(session: unknown) {
+      super(session);
+      mockBoard = this as never;
+    }
+  } };
+});
 
 let mockPins: readonly Pin[] = [];
 jest.mock('../../smart/sections', () => {
@@ -349,6 +365,30 @@ async function openList(rows: string[][]) {
 type Opened = Awaited<ReturnType<typeof openList>>;
 type Source = Opened['source'];
 
+/** The same for a board, with the third of each row its column. What the screens ask a list, it asks the board. */
+async function openBoard(rows: string[][]): Promise<Opened> {
+  const workspace = new Workspace({ records: new MemorySyncStore(), meta: new LocalMeta(new MemoryKeyValueStore()) });
+  await workspace.start();
+  const boardId = workspace.store.transact(tx => {
+    const id = createBoard(tx, { title: 'Board', color: '#007AFF' });
+    [...new Set(rows.map(row => row[2]))].forEach((title, order) => tx.put('columns', title, { id: title, boardId: id, title, order }));
+    rows.forEach(([uid, title, columnId], order) => tx.put('cards', uid, {
+      id: uid, boardId: id, columnId, title, order, description: '', due: null, done: null, archived: false, labelIds: [], createdAt: '',
+    }));
+    return id;
+  });
+  const board = workspace.boardSession(boardId);
+  const removed = new Set<string>();
+  const source = { board, getSnapshot: () => ({ ...mockBoard.getSnapshot(), notice: board.getSnapshot().notice }) } as unknown as Source;
+  return {
+    source, sources: [source], newest: { current: source }, account: accountSourceOf(workspace), removed,
+    remove(uid) {
+      removed.add(uid);
+      workspace.store.transact(tx => tx.remove('cards', uid));
+    },
+  };
+}
+
 const none: ReadonlySet<string> = new Set();
 type Hands = { tap(uid: string): void; add(): void; drafts(): string[] };
 type ScreenProps = { source: Source; newest: { current: Source }; account: AccountSource; hands: { current: Hands } };
@@ -421,6 +461,27 @@ const All = (props: ScreenProps) => <Smart {...props} route="smart:All" />;
 const Today = (props: ScreenProps) => <Smart {...props} route="smart:Today" />;
 const Scheduled = (props: ScreenProps) => <Smart {...props} route="smart:Scheduled" />;
 
+/** The parts of the board screen that take part in typing. */
+function Board({ source, hands }: ScreenProps) {
+  const session = (source as unknown as { board: BoardSession }).board;
+  const { columns } = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const entry = useCardEntry(session, { accent: '', labels: [] });
+  const rows = columns.flatMap(entry.rows);
+  useImperativeHandle(hands, () => ({
+    tap: uid => { const row = rows.find(r => r.key === uid); if (row?.card) entry.edit(row.card); },
+    // Without the title of a deleted card, which the button would offer.
+    add: () => { session.clearRecoveredTitle(); entry.start(columns[0].id); },
+    drafts: () => [...entry.drafts.keys()],
+  }));
+  const editing = entry.active?.key;
+  return (
+    <ReorderableList data={rows} keyExtractor={r => r.key} estimatedItemSize={56} editing={editing}
+      renderItem={row => row.key !== editing ? <></> : (
+        <CardTitle row={row} columnTitle="" editing={{ drafts: entry.drafts, field: entry.field, title: entry.titleOf(row.key), around: entry.around() }} />
+      )} />
+  );
+}
+
 type Random = (below: number) => number;
 /** JavaScript answers every key at once, none before the last one, or now and then some of them. */
 type Speed = 'instant' | 'stalled' | Random;
@@ -452,7 +513,7 @@ async function type(keys: string, speed: Speed, { rows = SHORT, Screen = List, l
   mockSeen = [];
   mockPins = [];
   ignored = 0;
-  const { sources, removed, remove, ...screen } = await openList(rows);
+  const { sources, removed, remove, ...screen } = await (Screen === Board ? openBoard : openList)(rows);
   const hands = { current: {} as Hands };
   let background = () => {};
   const listen = jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
@@ -617,6 +678,21 @@ const REFUSED: [what: string, keys: string, stored: string][] = [
   ['a Return in a new row', 'C<<<q|<|egg|ham', 'aa, bbq, cc, egg, ham'],
   ['a Return on what was typed and deleted again after it', 'B|milk|<<<<<<x<|egg', 'aa, bb, cc, egg, milk'],
 ];
+/** Two columns. Backspace doesn't lead out of one, and in its first card ends editing. */
+const COLUMNS = [['P', 'Parent', 'x'], ['S', 'Sub', 'x'], ['B', 'Beta', 'y'], ['C', 'Gamma', 'y']];
+const CARDS: [what: string, keys: string, stored: string][] = [
+  ['a new card', 'P|x', others('Parent', 'Sub', 'Beta', 'Gamma', 'x')],
+  ['words with their Returns', 'Bz|egg|ham', others('Parent', 'Sub', 'Betaz', 'Gamma', 'egg', 'ham')],
+  ['back into the card above', 'P|<x', others('Parentx', 'Sub', 'Beta', 'Gamma')],
+  ['back through a new card', 'B|x|<<<y', others('Parent', 'Sub', 'Betay', 'Gamma', 'x')],
+  ['into a new card and on', 'B|x|<y|z', others('Parent', 'Sub', 'Beta', 'Gamma', 'xy', 'z')],
+  ['out of the first card of a column', 'B<<<<<x', others('Parent', 'Sub', 'Beta', 'Gamma')],
+  ['a tap in another column', 'P|xBy', others('Parent', 'Sub', 'Betay', 'Gamma', 'x')],
+  ['the add button', 'B|x+y|z', others('Parent', 'Sub', 'Beta', 'Gamma', 'x', 'y', 'z')],
+  ['Return in a blank card, and the add button', 'B||+y', others('Parent', 'Sub', 'Beta', 'Gamma', 'y')],
+  ['leaving the screen', 'Bz|egg|ham!', others('Parent', 'Sub', 'Betaz', 'Gamma', 'egg', 'ham')],
+  ['leaving the app', 'Bz|egg|ham#', others('Parent', 'Sub', 'Betaz', 'Gamma', 'egg', 'ham')],
+];
 const optionsOf = ({ Screen, rows }: Options) => `${Screen ? Screen.name + ' ' : ''}${rows ? rows[0][1] + ' ' : ''}`;
 
 beforeEach(() => { mockTrace = []; });
@@ -635,6 +711,15 @@ describe('stores the same however late JavaScript is', () => {
     expect(await type(keys, 'stalled', options)).toBe(sorted);
     expect(unlike).toBe('');
     expect(ignored).toBe(0);
+  });
+
+  test.each(CARDS)('on a board, %s: %s', async (_what, keys, stored) => {
+    const options = { Screen: Board, rows: COLUMNS };
+    expect(await type(keys, 'instant', options)).toBe(stored);
+    expect(await type(keys, 'stalled', options)).toBe(stored);
+    expect(unlike).toBe('');
+    expect(ignored).toBe(0);
+    expect(leftovers).toEqual([]);
   });
 
   for (const Screen of [Today, Scheduled]) {
@@ -665,6 +750,7 @@ describe('stores the same however late JavaScript is', () => {
   // A new row made in "Overdue" is due today, so it leaves that section with the edit.
   const OVERDUE = DUE.map(row => row[0] === 'T' ? [...row.slice(0, 4), '2026-12-01'] : row);
   const TWO_LISTS = DUE.map(([uid, title, parent, , due]) => [uid, title, parent, 'PST'.includes(uid) ? 'Test' : 'Other', due]);
+  const BOARD = TINY.map(([uid, title]) => [uid, title, 'PST'.includes(uid) ? 'x' : 'y']);
   const SCREENS: [string, Options][] = [
     ['a list', { rows: RANDOM }], ['All', { Screen: All, rows: RANDOM }],
     ['a list of short titles', { rows: TINY }], ['All with short titles', { Screen: All, rows: TINY }],
@@ -673,12 +759,14 @@ describe('stores the same however late JavaScript is', () => {
     ['two lists in All', { Screen: All, rows: TWO_LISTS }], ['two lists in Today', { Screen: Today, rows: TWO_LISTS }],
     ['a list that a sync deletes from', { rows: TINY }], ['All while a sync deletes', { Screen: All, rows: TINY }],
     ['Today while a sync deletes', { Screen: Today, rows: OVERDUE }],
+    ['a board', { Screen: Board, rows: BOARD }], ['a board that a sync deletes from', { Screen: Board, rows: BOARD }],
   ];
   /** What may store fewer reminders than on time. Known and accepted. */
   const CAN_LOSE: Record<string, (keys: string, name: string, speed: string) => boolean> = {
     'a sync deletes a reminder': (_keys, name) => name.includes('sync'),
-    // Its place is not settled yet. If it is shown first, Backspace out of it ends editing.
-    'in a flat list a row is left and tapped again': (keys, name) => /Today|Scheduled/.test(name) && /([A-Z]).+\1/.test(keys),
+    // Its place is not settled yet. If it is shown first, Backspace out of it ends editing. (Within one stall.)
+    'in a flat list a row is left and tapped again, or gone back into with Backspace': (keys, name) =>
+      /Today|Scheduled/.test(name) && /([A-Z]).+\1|\|<[^|]*<[^|]*</.test(keys),
     // Backspace can end editing there, too.
     'in "All" Backspace goes through a new row, answered halfway': (keys, name, speed) =>
       name.includes('All') && speed !== 'stalled' && /[|+].*\|.*<.*</.test(keys),
@@ -764,6 +852,15 @@ test.each([
     if (added) expect(stored).toBe(others(...['Parent', '>Sub', 'Beta', 'Gamma'].filter(t => t !== gone), ...added.split(', ')));
     expect([unlike, ...leftovers]).toEqual(['']);
   }
+});
+
+test.each([
+  ['Bz|egg|ham-B', others('Parent', 'Sub', 'Gamma', 'egg', 'ham')],
+  ['B|<|egg|ham-B!', others('Parent', 'Sub', 'Gamma', 'egg', 'ham')],
+  ['P|<|egg|ham-P', others('Sub', 'Beta', 'Gamma', 'egg', 'ham')],
+])('on a board, what is typed after a card that a sync deletes stays: %s', async (keys, stored) => {
+  expect(await type(keys, 'stalled', { Screen: Board, rows: COLUMNS })).toBe(stored);
+  expect(unlike).toBe('');
 });
 
 test('Backspace into the first reminder, which a sync has deleted, and out of it', async () => {

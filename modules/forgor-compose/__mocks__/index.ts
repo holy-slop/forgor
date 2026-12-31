@@ -32,10 +32,10 @@ export function ReorderableList<T>({ ref, ...props }: ReorderableListProps<T>) {
     createElement(Fragment, { key: keyOf(item) }, renderItem(item))));
 }
 
-export function SwipeRow({ start = [], end = [], enabled = true, children }: SwipeRowProps) {
+export function SwipeRow({ start = [], end = [], startFullSwipe = false, endFullSwipe = false, enabled = true, children }: SwipeRowProps) {
   const show = (side: string, actions: SwipeAction[]) => enabled && actions.map(action =>
     createElement('SwipeAction', { key: side + action.id, side, ...action }));
-  return createElement('SwipeRow', null, show('start', start), children, show('end', end));
+  return createElement('SwipeRow', { startFullSwipe, endFullSwipe }, show('start', start), children, show('end', end));
 }
 
 export function TitleField({ ref, ...props }: TitleFieldProps) {

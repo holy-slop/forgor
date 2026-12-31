@@ -1,5 +1,9 @@
 import type { RefObject } from 'react';
 import type { State, Task, VisibleRow } from '../../model';
+import type { ListSource } from '../sources';
+
+/** What the keyboard hand-off needs of a list: the rows that are typed into. A board's cards can be such rows, too. */
+export type TitleSource = Pick<ListSource, 'getSnapshot' | 'dispatch' | 'hasGainedNothing'>;
 
 /** The latest state and visible rows, for event handlers (kept current by the screen). */
 export type LatestList = RefObject<{ state: State; rows: readonly VisibleRow[] }>;

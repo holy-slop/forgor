@@ -1,9 +1,13 @@
+import type { ReactNode } from 'react';
+
 import type { LocalMeta } from '../../data/local';
 import type { BoardSession } from '../../data/store/boardSession';
-import type { Card, Label } from '../../model';
-import type { LeadingAction } from './board';
-import type { BoardColumn } from './RowLeading';
+import type { Card, Column, Label } from '../../model';
+import type { LeadingAction, RowLeading } from './board';
 import type { Removal } from './useRemoval';
+
+/** A column as the leading control needs it: its place in the board, its title, whether it is the done column. */
+export type BoardColumn = Pick<Column, 'id' | 'title' | 'isDoneColumn'>;
 
 export interface BoardProps {
   active: boolean;
@@ -14,6 +18,23 @@ export interface BoardProps {
   sync?: () => Promise<void>;
   /** Board Settings' Delete Board (`BoardsSource.delete`); defaults to the session's. */
   deleteBoard?: () => void;
+}
+
+export interface CardLinesProps {
+  card: Card;
+  /** The board's labels (the card's are picked by id). */
+  labels: readonly Label[];
+  session: BoardSession;
+}
+
+/** The leading control of a card's row (`rowLeading`). */
+export interface LeadingControlProps {
+  id: string;
+  title: string;
+  leading: RowLeading;
+  columns: readonly BoardColumn[];
+  accent: string;
+  onPress: () => void;
 }
 
 /** A card's Move to… sheet. Board, column and tag commands live in Board Settings. */
@@ -44,3 +65,15 @@ export interface Actions {
   /** The row's leading control was tapped (`rowLeading`). */
   lead: (id: string, action: LeadingAction) => void;
 }
+
+export interface BoardSheetProps {
+  alert?: ReactNode;
+  panel: Panel | null;
+  show: (panel: Panel | null) => void;
+  actions: Actions;
+  select: (id: string) => void;
+}
+
+/** The column a leading control moves the card to, in words. */
+export const targetOf = ({ action }: RowLeading, columns: readonly BoardColumn[]) =>
+  'Move to ' + ((action.kind === 'move' && columns.find(column => column.id === action.columnId)?.title) || 'the next column');

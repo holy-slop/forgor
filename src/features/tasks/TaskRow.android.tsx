@@ -1,13 +1,11 @@
 import { Column, Row, Text } from '@expo/ui/jetpack-compose';
 import { clickable, fillMaxWidth, padding, semantics, testID, weight, type ModifierConfig } from '@expo/ui/jetpack-compose/modifiers';
-import { memo, useSyncExternalStore } from 'react';
+import { memo } from 'react';
 
 import { spoken, SwipeRow, type SwipeAction } from '../../../modules/forgor-compose';
-import { isOverdue, localDayOf, type Task } from '../../model';
-import { onForeground } from '../../platform/appState';
 import { openLinkNatively } from '../../platform/openLinkNatively';
 import { HeldMark } from '../../ui/components/HeldMark';
-import { hourCycle } from '../../ui/hourCycle';
+import { useDueClock } from '../../ui/dueClock';
 import { symbol } from '../../ui/symbols';
 import { DELETE_COLOR, ROW_SIDE_INSET, useColors } from '../../ui/theme';
 import { EditableTitle } from './EditableTitle';
@@ -21,13 +19,6 @@ type Props = TaskRowProps & {
   around?: RowsAround;
   /** The user typed in the row being edited. */
   onType?: () => void;
-};
-
-/** What the clock says about a row's date. The words for it depend on nothing but the day. */
-const clockOf = ({ due, completed }: Task) => {
-  if (!due) return '';
-  const now = new Date();
-  return [localDayOf(now), hourCycle(), !completed && isOverdue(due, now)].join();
 };
 
 const shallowEqual = (a: object, b: object) => {
@@ -68,8 +59,7 @@ function swipeActions({ row: { uid, depth }, canIndent, actions }: Pick<TaskRowP
  */
 export function TaskRow(props: Props) {
   const { task } = props.row;
-  // Asked at each change of the list, and when the app comes back, maybe on another day.
-  const clock = useSyncExternalStore(onForeground, () => clockOf(task));
+  const clock = useDueClock(task.due, task.completed);
   return <DrawnRow {...props} clock={clock} />;
 }
 

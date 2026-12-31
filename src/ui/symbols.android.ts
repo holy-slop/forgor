@@ -42,6 +42,7 @@ import settings from '@expo/material-symbols/settings.xml';
 import swapVert from '@expo/material-symbols/swap_vert.xml';
 import tag from '@expo/material-symbols/tag.xml';
 import unfoldMore from '@expo/material-symbols/unfold_more.xml';
+import viewColumn from '@expo/material-symbols/view_column.xml';
 import viewKanban from '@expo/material-symbols/view_kanban.xml';
 import visibilityOff from '@expo/material-symbols/visibility_off.xml';
 import wandStars from '@expo/material-symbols/wand_stars.xml';
@@ -173,6 +174,7 @@ const SYMBOLS = new Map<string, ImageSourcePropType>(Object.entries({
   'rectangle.stack': viewKanban,
   'rectangle.stack.badge.plus': libraryAdd,
   'rectangle.stack.fill': viewKanbanFill,
+  'rectangle.split.3x1': viewColumn,
   repeat: repeat,
   'sofa.fill': weekendFill,
   'sunrise.fill': wbTwilightFill,

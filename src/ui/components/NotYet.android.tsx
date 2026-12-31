@@ -3,8 +3,6 @@ import { fillMaxSize, fillMaxWidth, padding, testID, weight } from '@expo/ui/jet
 import type { ReactNode } from 'react';
 
 import { Sheet, spoken } from '../../../modules/forgor-compose';
-import { useGoBack } from '../navigation';
-import { Screen } from '../Screen';
 import { useColors } from '../theme';
 import { EmptyState } from './States';
 
@@ -19,10 +17,6 @@ export function NotYet() {
       <EmptyState symbol="wand.and.stars" title="Not on Android yet" message="This part of Forgor is still being built for Android." />
     </Column>
   );
-}
-
-export function NotYetScreen({ title }: { title: string }) {
-  return <Screen title={title} onBack={useGoBack()}><NotYet /></Screen>;
 }
 
 /** The content of a sheet. */

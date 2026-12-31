@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 
 import type { BoardPrefs } from '../../data/local';
 import type { ColumnView } from '../../data/store/boardSession';
-import type { BoardColumn } from './RowLeading';
+import type { BoardColumn } from './boardProps';
 
 /**
  * The columns as pages: the current one (Columns view), where a new card goes, and the columns

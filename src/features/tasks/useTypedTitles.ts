@@ -2,8 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 
 import type { Task } from '../../model';
-import type { ListSource } from '../sources';
-import type { NativeField } from './handoffTypes';
+import type { NativeField, TitleSource } from './handoffTypes';
 
 /**
  * The text typed into title fields, for useKeyboardHandoff: the mounted native fields, the JS
@@ -14,7 +13,7 @@ import type { NativeField } from './handoffTypes';
  * (`useCommitOnLeave`), as they were stored. For the user they are as new as the draft row: left
  * blank, they go, unless they have got anything else since, here or from another device.
  */
-export function useTypedTitles(controller: ListSource) {
+export function useTypedTitles(controller: TitleSource) {
   const [fields] = useState(() => new Map<string, NativeField>());
   const [drafts] = useState(() => new Map<string, string>());
   const [fresh] = useState(() => new Map<string, Task>());
@@ -55,6 +54,8 @@ type Typed = ReturnType<typeof useTypedTitles>;
  * Android keeps the app running while Recents shows, and ends it there without giving JavaScript time for
  * anything. So on Android titles are also saved when the window loses the focus, as it does then; the
  * editing goes on, because a menu or the notifications take the focus too. `onSave` runs first.
+ *
+ * Returns what ends the editing at once, for a screen whose rows aren't all in one list.
  */
 export function useCommitOnLeave({
   controller,
@@ -69,31 +70,31 @@ export function useCommitOnLeave({
   setRetiring,
   onSave,
 }: Pick<Typed, 'drafts' | 'fields' | 'fresh' | 'knownTitle' | 'isNew' | 'endEdit' | 'removingRef' | 'focusedRef'> & {
-  controller: ListSource;
+  controller: TitleSource;
   /** The state setter of the retiring row: the app going to the background stops showing it. */
   setRetiring: (none: undefined) => void;
   onSave?: () => void;
 }) {
   const latestOnSave = useRef(onSave);
   useEffect(() => { latestOnSave.current = onSave; });
-  useEffect(() => {
-    const finish = () => {
-      for (const field of [...fields.values()]) field.settle?.();
-      const ui = controller.getSnapshot().ui;
-      const pending = new Set([...drafts.keys(), ui.editingUid, ui.draftUid]);
-      removingRef.current = undefined;
-      focusedRef.current = undefined;
-      for (const uid of pending) {
-        if (!uid) continue;
-        const task = controller.getSnapshot().ui.tasks[uid];
-        const title = isNew(uid)
-          ? knownTitle(uid)
-          : fields.get(uid)?.current?.() ?? drafts.get(uid) ?? task?.title;
-        if (!task || endEdit('blurEdit', uid, title!)) {
-          drafts.delete(uid);
-        }
+  const finish = useMemo(() => () => {
+    for (const field of [...fields.values()]) field.settle?.();
+    const ui = controller.getSnapshot().ui;
+    const pending = new Set([...drafts.keys(), ui.editingUid, ui.draftUid]);
+    removingRef.current = undefined;
+    focusedRef.current = undefined;
+    for (const uid of pending) {
+      if (!uid) continue;
+      const task = controller.getSnapshot().ui.tasks[uid];
+      const title = isNew(uid)
+        ? knownTitle(uid)
+        : fields.get(uid)?.current?.() ?? drafts.get(uid) ?? task?.title;
+      if (!task || endEdit('blurEdit', uid, title!)) {
+        drafts.delete(uid);
       }
-    };
+    }
+  }, [controller, drafts, fields, knownTitle, isNew, endEdit, removingRef, focusedRef]);
+  useEffect(() => {
     const save = () => {
       // The list would refuse with a notice, which takes the focus again, and so on without end. It refuses
       // nothing else below: a reminder that is gone is left out.
@@ -124,5 +125,6 @@ export function useCommitOnLeave({
       focus?.remove();
       finish();
     };
-  }, [controller, drafts, fields, fresh, knownTitle, isNew, endEdit, removingRef, focusedRef, setRetiring]);
+  }, [controller, drafts, fields, fresh, isNew, finish, setRetiring]);
+  return finish;
 }
