@@ -8,6 +8,7 @@ import { MemorySyncStore } from '../data/sync/store';
 import { Workspace } from '../data/workspace';
 import { editingActivity } from '../ui/editingActivity';
 import type { HomeServices } from '../features/home/useHome';
+import { deleteElsewhere } from '../features/__tests__/helpers/elsewhere';
 import { Root, type AccountPlatform, type DeviceStorage } from '../Root';
 
 /** Root launches into Home on the device store (no account) and routes Home's lists, boards and smart results. */
@@ -275,6 +276,37 @@ test('a board that goes away takes its route and its card sheet with it, and get
   } finally {
     made.mockRestore();
   }
+});
+
+test('a board deleted elsewhere keeps its route, whose session works again when it is back; only the card sheet closes', async () => {
+  await launch();
+  const { id, card, session } = board();
+  await act(async () => home().navigate('deck:' + id));
+  // What a mounted board screen does.
+  const off = session.subscribe(() => {});
+  await act(async () => one('Board').props.onOpen(id, card));
+  let back = () => {};
+  await act(async () => { back = deleteElsewhere(running(), id); });
+  expect(one('CardSheet')).toBeUndefined();
+  expect(one('Board').props).toMatchObject({ session, active: true });
+  expect(session.getSnapshot().gone).toBe(true);
+  await act(async () => back());
+  expect(one('Board').props.session).toBe(session);
+  expect(session.getSnapshot().gone).toBeUndefined();
+  // Deleted here it leaves, as ever.
+  await act(async () => one('Board').props.deleteBoard());
+  expect(one('Board')).toBeUndefined();
+  off();
+});
+
+test('a board archived elsewhere takes its route with it', async () => {
+  await launch();
+  const { id, session } = board();
+  await act(async () => home().navigate('deck:' + id));
+  const off = session.subscribe(() => {});
+  await act(async () => running().store.transact(tx => tx.put('boards', id, { ...tx.get('boards', id)!.data, archived: true })));
+  expect(one('Board')).toBeUndefined();
+  off();
 });
 
 test('a board whose preferences cannot be forgotten is still deleted, with no unhandled rejection', async () => {

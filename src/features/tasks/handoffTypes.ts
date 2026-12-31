@@ -27,6 +27,10 @@ export interface TitleEditing {
   blocked: () => boolean;
   suspend: () => Promise<boolean>;
   resume: () => void;
+  /** What was typed and isn't in `stored`, the reminders before their list was deleted elsewhere. */
+  unsaved: (stored: State['tasks']) => string;
+  /** The list is gone: nothing is edited any more. */
+  abandon: () => void;
   startEditing: (uid: string) => void;
   /** `orAdd`: the user is typing in the next row already. It comes last if this one has been deleted meanwhile. */
   submitTitle: (uid: string, title: string, orAdd?: boolean) => EditedRow | undefined;

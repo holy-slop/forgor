@@ -65,7 +65,7 @@ export function useCardEntryState(session: BoardSession, { onActiveFocus }: { on
     };
   });
 
-  const field = useMemo((): Omit<TitleEditing, 'suspend' | 'resume' | 'handOffToNewRow' | 'startEditing'> => ({
+  const field = useMemo((): Omit<TitleEditing, 'suspend' | 'resume' | 'unsaved' | 'abandon' | 'handOffToNewRow' | 'startEditing'> => ({
     ...editing,
     focusTitle(uid, native) {
       editing.focusTitle(uid, native);

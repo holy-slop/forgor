@@ -17,6 +17,7 @@ const mockHandles = new Map<string, NativeField>();
 const mockMounts: string[] = [];
 const mockSlot = ({ children }: { children: React.ReactNode }) =>
   jest.requireActual('react').createElement('Slot', null, children);
+jest.mock('../../../platform/clipboard', () => ({ copyText: jest.fn() }));
 jest.mock('../../tasks/EditableTitle', () => ({
   // Registers a native handle like the real field, and logs mounts and unmounts.
   EditableTitle: (props: EditableTitleProps) => {

@@ -6,8 +6,10 @@ import type { TitleEvent } from '../../../../modules/forgor-compose';
 import { androidTree } from '../../../__tests__/helpers/androidTree';
 import type { SyncMeta } from '../../../data/store/types';
 import { applyFlatMove, type Task } from '../../../model';
+import { copyText } from '../../../platform/clipboard';
 import { editingActivity } from '../../../ui/editingActivity';
 import { NavigationContext } from '../../../ui/navigation';
+import { deleteElsewhere } from '../../__tests__/helpers/elsewhere';
 import { listFixture } from '../../__tests__/helpers/workspaceSource';
 import { TaskListScreen } from '../TaskListScreen';
 import type { TaskListScreenProps } from '../useTaskListScreen';
@@ -16,6 +18,7 @@ import type { TaskListScreenProps } from '../useTaskListScreen';
 
 jest.mock('expo', () => jest.requireActual('../../../__tests__/helpers/androidTree').mockExpo());
 jest.mock('../../../../modules/forgor-compose');
+jest.mock('../../../platform/clipboard', () => ({ copyText: jest.fn() }));
 
 type Seed = Partial<Task> & { title: string };
 /** trip > (hotel, train), rent, milk */
@@ -944,4 +947,90 @@ test('settings that could not be read can be tried again, and the screen can be 
   isBroken = false;
   await screen.press('retry-list-settings');
   expect(rows()).toHaveLength(5);
+});
+
+describe('a list that is deleted elsewhere while it is open', () => {
+  const MESSAGE = 'This list was deleted.';
+  const goAway = async () => {
+    let back = () => {};
+    await act(async () => { back = deleteElsewhere(fx.workspace, fx.listId); });
+    return () => act(async () => back());
+  };
+
+  test('says so and offers only Back, until it is there again', async () => {
+    await show();
+    const back = await goAway();
+    expect(screen.texts()).toContain(MESSAGE);
+    expect(screen.get('list-heading').props.text).toBe('Test');
+    expect(rows()).toEqual([]);
+    expect(screen.has('add-task')).toBe(false);
+    for (const id of ['list-search', 'more-menu']) expect(screen.isEnabled(id)).toBe(false);
+    expect(screen.has('gone-typed')).toBe(false);
+    await screen.press('screen-back');
+    expect(goBack).toHaveBeenCalledTimes(1);
+    await back();
+    expect(screen.texts()).not.toContain(MESSAGE);
+    expect(rows()).toEqual(['trip', '>hotel', '>train', 'rent', 'milk']);
+    await edit('rent');
+    await send('text', 'Pay the rent');
+    await screen.back();
+    expect(tasks().rent.title).toBe('Pay the rent');
+    await screen.press('add-task');
+    expect(fields()).toHaveLength(1);
+  });
+
+  test.each(['a stored title', 'a new one'])('keeps what was typed into %s, to copy it', async which => {
+    await show();
+    if (which === 'a stored title') await edit('rent');
+    else {
+      await screen.press('add-task');
+      await send('focus');
+    }
+    await send('text', 'Pay the landlord');
+    const back = await goAway();
+    expect(fields()).toEqual([]);
+    expect(rows()).toEqual([]);
+    expect(screen.get('gone-typed').props.text).toBe('Pay the landlord');
+    await screen.press('gone-copy');
+    expect(copyText).toHaveBeenLastCalledWith('Pay the landlord');
+    expect(screen.has('notice-ok')).toBe(false);
+    await back();
+    expect(screen.get('gone-typed').props.text).toBe('Pay the landlord');
+    expect(fields()).toEqual([]);
+    // Back leaves the screen, and doesn't end an edit.
+    expect(await screen.back()).toBe(false);
+  });
+
+  test('keeps the letters that JavaScript has not heard of yet', async () => {
+    await show();
+    await screen.press('add-task');
+    await send('focus');
+    await send('text', 'mil');
+    const { move, line, uid, typed } = field();
+    typed.value = [{ n: ++count, move, line, kind: 'text', row: uid, text: 'milk', to: null }];
+    await goAway();
+    expect(screen.get('gone-typed').props.text).toBe('milk');
+  });
+
+  test('takes its open sheet and the selection with it', async () => {
+    await show();
+    await screen.press('more-menu');
+    await screen.press('list-settings');
+    expect(screen.all('Sheet')).toHaveLength(1);
+    const back = await goAway();
+    expect(screen.all('Sheet')).toEqual([]);
+    await back();
+    await screen.press('more-menu');
+    await screen.press('select-reminders');
+    expect(screen.has('select-all')).toBe(true);
+    await (await goAway())();
+    expect(screen.has('select-all')).toBe(false);
+    expect(screen.isEnabled('more-menu')).toBe(true);
+  });
+
+  test('deleted by the user on this device it says nothing', async () => {
+    await show();
+    await act(async () => { await fx.workspace.deleteList(fx.listId); });
+    expect(screen.texts()).not.toContain(MESSAGE);
+  });
 });

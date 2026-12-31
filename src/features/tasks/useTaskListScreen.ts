@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { LocalMeta } from '../../data/local';
 import type { VisibleRow } from '../../model';
 import { useNoticeQueue } from '../../ui/components/useNoticeQueue';
@@ -39,12 +39,16 @@ const keyExtractor = (row: VisibleRow) => row.uid;
 export function useTaskListScreen({ source, account, meta, sync, title, color }: TaskListScreenProps) {
   const lists = useSyncExternalStore(account.subscribe, () => account.lists());
   const listId = source.listId;
-  const info = lists.find((l) => l.id === listId);
+  const found = lists.find((l) => l.id === listId);
+  // A list that is gone keeps its name and colour.
+  const [info, setInfo] = useState(found);
+  if (found && found !== info) setInfo(found);
   const name = info?.name ?? title;
   const accent = listColor(info?.color || color);
   const snap = useSyncExternalStore(source.subscribe, source.getSnapshot);
   const state = snap.ui;
   const { readOnly } = snap;
+  const gone = !!snap.gone;
   const dispatch = source.dispatch;
   const local = useListMeta(meta, source);
   const { sort } = local;
@@ -90,10 +94,27 @@ export function useTaskListScreen({ source, account, meta, sync, title, color }:
   useLayoutEffect(() => {
     latest.current = { state, rows };
   }, [state, rows]);
+  // The titles typed when the list was deleted elsewhere. They stay on the screen, also once the list is back.
+  const [typed, setTyped] = useState<string>();
+  // At once, as long as the fields are there.
+  useEffect(() => source.subscribe(() => {
+    if (!source.getSnapshot().gone) return;
+    const title = editing.unsaved(latest.current.state.tasks);
+    if (title) setTyped(now => now === undefined || now === title ? title : now + '\n' + title);
+    editing.abandon();
+  }), [source, editing]);
+  // Something may have been opening just then.
+  useEffect(() => { if (!gone) editing.resume(); }, [gone, editing]);
   const actions = useRowActions({ controller: source, latest, targets, editing, drafts, linger, readOnly, accent });
   const apply = useBulkApply(source, linger);
   const ids = selection ? [...selection].filter((id) => state.tasks[id]) : [];
-  const locked = !local.ready || moving || !!details || !!panel;
+  // Nothing in a list that is gone can be searched, selected or set.
+  if (gone) {
+    if (selection) setSelection(undefined);
+    if (search !== undefined) setSearch(undefined);
+    if (panel && !moving) setPanel(undefined);
+  }
+  const locked = !local.ready || gone || moving || !!details || !!panel;
   async function open(next: Panel) {
     if (
       locked ||
@@ -159,13 +180,14 @@ export function useTaskListScreen({ source, account, meta, sync, title, color }:
   }
   async function select(active: boolean) {
     if (!active) finish();
+    else if (gone) return;
     else if (await editing.suspend()) {
       setSearch(undefined);
       setSelection(new Set());
     }
   }
   return {
-    name, accent, state, readOnly, local, sort, notices, env, details, openDetails, closeDetails, panel, open, closePanel, icon,
+    name, accent, state, readOnly, gone, typed, local, sort, notices, env, details, openDetails, closeDetails, panel, open, closePanel, icon,
     selection, toggle, select, ids, apply, search, setSearch, searchKey, openSearch, batch, runMove, moving,
     retiringUid, editing, refresh, rows, targets, shown, filtering, locked, showBubble, editable, rowActions, addTask,
     setPreferences(next: Sort, showCompleted: boolean) {

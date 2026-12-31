@@ -13,6 +13,7 @@ import { useDeckNotices } from './useDeckNotices';
 export function useBoardScreen({ session, meta, onOpen, sync }: BoardProps) {
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const { board, columns, labels, archivable } = snapshot;
+  const gone = !!snapshot.gone;
   const accent = displayColor(board.color);
   const [panel, setPanel] = useState<Panel | null>(null);
   // Board Settings: closed, or open on its main page or on Add Column (the empty board's button).
@@ -68,6 +69,12 @@ export function useBoardScreen({ session, meta, onOpen, sync }: BoardProps) {
     if (search === undefined) setSearch('');
     else setSearchKey(key => key + 1);
   }
+  // Nothing on a board that is gone can be searched or set.
+  if (gone) {
+    if (panel) setPanel(null);
+    if (settings) setSettings(undefined);
+    if (search !== undefined) setSearch(undefined);
+  }
   const ask = removal.ask;
   const { edit, close } = entry;
   const actions = useMemo<Actions>(() => ({
@@ -94,10 +101,10 @@ export function useBoardScreen({ session, meta, onOpen, sync }: BoardProps) {
 
   // The view preference is read from the device first (a moment at most).
   const ready = !!prefs;
-  const showBubble = !!(ready && target && !editing && search === undefined);
+  const showBubble = !!(ready && !gone && target && !editing && search === undefined);
 
   return {
-    board, columns, accent, removed: !!snapshot.removed, panel, show, settings, setSettings, openSettings,
+    board, columns, accent, removed: !!snapshot.removed, gone, typed: gone ? snapshot.recoveredTitle : undefined, panel, show, settings, setSettings, openSettings,
     search, setSearch, searchKey, openSearch, filtering, shown, cardCount, alert, removal, entry, editing,
     view, setView, select, current, target, refresh, actions, ready, showBubble,
   };

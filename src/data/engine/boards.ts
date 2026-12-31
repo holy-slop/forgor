@@ -127,7 +127,8 @@ async function applyListing(ctx: EngineContext, listing: RemoteBoard[], pass: Pa
         id = kept;
       }
       if (!id) {
-        const newId = tx.newId();
+        const former = ctx.former.boards.get(cloud.ref.id);
+        const newId = former !== undefined && !tx.raw('boards', former) ? former : tx.newId();
         const data: Board = { id: newId, title: cloud.fields.title, color: cloud.fields.color, archived: false, canEdit: cloud.canEdit, canManage: cloud.canManage };
         const sync: BoardSync = { backend: ctx.backendId, remote: remoteOf(cloud), base: { ...cloud.fields } };
         tx.putRow('boards', newId, { data, sync, origin: cloud.origin });

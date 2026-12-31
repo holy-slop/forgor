@@ -314,6 +314,11 @@ export interface EngineContext {
   listRemoved(listId: string): void;
   /** The board and its rows are gone from the device (its local metadata can go). */
   boardRemoved(boardId: string): void;
+  /**
+   * The local ids of the lists (by href) and boards (by server id) that were deleted elsewhere while this engine
+   * runs. One that comes back gets its id again: a screen may still show it.
+   */
+  readonly former: { lists: Map<string, string>; boards: Map<number, string> };
   /** A sync-source transaction (never wakes the scheduler's edit trigger). */
   write<T>(fn: (tx: Tx) => T): T;
   /** Resolves once everything written so far is stored; else throws `StorageFailure`. */

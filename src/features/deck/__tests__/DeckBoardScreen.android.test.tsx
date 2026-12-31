@@ -4,6 +4,7 @@ import { createRoot } from 'test-renderer';
 
 import type { TitleEvent } from '../../../../modules/forgor-compose';
 import { androidTree } from '../../../__tests__/helpers/androidTree';
+import { deleteElsewhere } from '../../__tests__/helpers/elsewhere';
 import { NavigationContext } from '../../../ui/navigation';
 import * as board from '../board';
 import { DeckBoardScreen } from '../DeckBoardScreen';
@@ -786,6 +787,12 @@ test('an empty board opens Board Settings on Add Column', async () => {
   expect(fx.session.getSnapshot().columns.map(c => c.title)).toEqual(['First']);
 });
 
+test('a board whose last column goes in Columns view offers to add one', async () => {
+  await show({}, 'columns');
+  for (const id of Object.values(fx.columns)) await act(async () => fx.session.deleteColumn(id));
+  expect(screen.has('add-column')).toBe(true);
+});
+
 test('without the right to manage the board nothing offers to add a column', async () => {
   await show();
   for (const id of Object.values(fx.columns)) await act(async () => fx.session.deleteColumn(id));
@@ -793,4 +800,66 @@ test('without the right to manage the board nothing offers to add a column', asy
   expect(screen.has('board-settings')).toBe(false);
   expect(screen.has('add-column')).toBe(false);
   expect(screen.texts()).toContain('No Columns');
+});
+
+describe('a board that is deleted elsewhere while it is open', () => {
+  const MESSAGE = 'This board was deleted.';
+  const goAway = async () => {
+    let back = () => {};
+    await act(async () => { back = deleteElsewhere(fx.workspace, fx.board); });
+    return () => act(async () => back());
+  };
+
+  test.each(['list', 'columns'] as const)('says so in %s view and offers only Back, until it is there again', async view => {
+    await show({}, view);
+    const back = await goAway();
+    expect(screen.texts()).toContain(MESSAGE);
+    expect(screen.get('list-heading').props.text).toBe('Launch Plan');
+    for (const id of ['add-card', 'add-column', 'jump-menu', 'gone-typed']) expect(screen.has(id)).toBe(false);
+    for (const id of ['view-switch', 'board-search', 'board-menu']) expect(screen.isEnabled(id)).toBe(false);
+    await screen.press('screen-back');
+    expect(goBack).toHaveBeenCalledTimes(1);
+    await back();
+    expect(screen.texts()).not.toContain(MESSAGE);
+    expect(screen.has('jump-menu')).toBe(view === 'columns');
+    await screen.press('add-card');
+    await send('focus');
+    await send('text', 'One more');
+    await screen.back();
+    expect(titles(fx.columns.todo)).toContain('One more');
+  });
+
+  test.each(['a card', 'a new card'])('keeps the title typed for %s, and offers it for a new card when the board is back', async which => {
+    await show();
+    if (which === 'a card') await edit(fx.cards.photographer);
+    else {
+      await screen.press('add-card');
+      await send('focus');
+    }
+    await send('text', 'Book a studio');
+    const back = await goAway();
+    expect(fields()).toEqual([]);
+    expect(screen.has('notice-ok')).toBe(false);
+    expect(screen.get('gone-typed').props.text).toBe('Book a studio');
+    await back();
+    expect(screen.texts().join()).toContain('Tap Add to resume your title');
+    await screen.press('notice-ok');
+    await screen.press('add-card');
+    expect(field().title).toBe('Book a studio');
+  });
+
+  test('closes its settings', async () => {
+    await show();
+    await screen.press('board-menu');
+    await screen.press('board-settings');
+    expect(screen.all('Sheet')).toHaveLength(1);
+    await goAway();
+    expect(screen.all('Sheet')).toEqual([]);
+  });
+
+  test('deleted by the user on this device it says nothing', async () => {
+    await show();
+    await act(async () => fx.session.deleteBoard());
+    expect(screen.texts()).not.toContain(MESSAGE);
+  });
 });

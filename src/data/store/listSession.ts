@@ -9,6 +9,8 @@ export interface ListSnapshot {
   notice?: string;
   noticeId?: number;
   refusedEdit?: Extract<Action, { title: string }>;
+  /** The list was deleted, and not by the user on this device. It can come back. Then it is also `readOnly`. */
+  gone?: true;
 }
 
 export const READ_ONLY_NOTICE = 'This list is read-only.';
@@ -33,7 +35,9 @@ export class ListSession {
   private own: Own = { collapsed: new Set(), showCompleted: false, notices: [] };
   private listeners = new Set<() => void>();
   private snapshot?: ListSnapshot;
-  private key?: { map: TaskMap; readOnly: boolean; own: Own };
+  private key?: { map: TaskMap; readOnly: boolean; gone: boolean; own: Own };
+  /** The user has deleted the list on this device. */
+  private isDeletedHere = false;
   private nextNoticeId = 1;
   /** The stored tasks of the last emitted snapshot: what the screen's edits are relative to. */
   private seen: TaskMap = EMPTY;
@@ -50,6 +54,16 @@ export class ListSession {
     };
   };
 
+  /** A screen shows the list. */
+  get isWatched(): boolean {
+    return this.listeners.size > 0;
+  }
+
+  /** The user is about to delete the list on this device: it isn't `gone` then. */
+  deleteHere(): void {
+    this.isDeletedHere = true;
+  }
+
   private exists(): boolean {
     const row = this.store.getState().tables.lists.get(this.listId);
     return !!row && !row.sync?.deleted;
@@ -62,9 +76,12 @@ export class ListSession {
 
   getSnapshot = (): ListSnapshot => {
     const map = this.store.getState().index.tasksByList.get(this.listId) ?? EMPTY;
-    const readOnly = this.readOnly();
+    const exists = this.exists();
+    if (exists) this.isDeletedHere = false;
+    const gone = !exists && !this.isDeletedHere;
+    const readOnly = gone || this.readOnly();
     const k = this.key;
-    if (this.snapshot && k && k.map === map && k.readOnly === readOnly && k.own === this.own) return this.snapshot;
+    if (this.snapshot && k && k.map === map && k.readOnly === readOnly && k.gone === gone && k.own === this.own) return this.snapshot;
     const o = this.own;
     const tasks = o.draftUid && o.draft && !map[o.draftUid] ? { ...map, [o.draftUid]: o.draft } : map;
     const ui: State = {
@@ -80,7 +97,8 @@ export class ListSession {
       snap.noticeId = o.notices[0].id;
     }
     if (o.refusedEdit) snap.refusedEdit = o.refusedEdit;
-    this.key = { map, readOnly, own: o };
+    if (gone) snap.gone = true;
+    this.key = { map, readOnly, gone, own: o };
     this.seen = map;
     this.snapshot = snap;
     return snap;
@@ -118,7 +136,8 @@ export class ListSession {
   dispatch = (action: Action): boolean => {
     // Only `load` is a server read; `setTasks` is a user edit composed with the pure task logic.
     if (action.type === 'load') return false;
-    if (!this.exists()) return false;
+    // The screen of a list that is gone can still end an edit.
+    if (!this.exists() && action.type !== 'stopEditing') return false;
     // What the screen last saw, before this call refreshes it: its edits are relative to that.
     if (!this.snapshot) this.getSnapshot();
     const seen = this.seen;

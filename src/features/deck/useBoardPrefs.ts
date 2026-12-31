@@ -31,7 +31,8 @@ export function useBoardPrefs(session: BoardSession, meta: LocalMeta, columns: r
   }, [session, meta, notify]);
 
   useEffect(() => {
-    if (!prefs) return;
+    // The device has just forgotten a board that is gone.
+    if (!prefs || session.getSnapshot().gone) return;
     rememberSelection(meta, session, view, selected).catch(() => notify('Could not remember the board view.'));
   }, [session, meta, prefs, selected, view, notify]);
 

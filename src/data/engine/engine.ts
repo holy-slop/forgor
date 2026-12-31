@@ -93,6 +93,7 @@ export class SyncEngine implements SyncTarget {
       notice: (containerId, message) => options.onNotice?.(containerId, message),
       listRemoved: (listId) => options.onListRemoved?.(listId),
       boardRemoved: (boardId) => options.onBoardRemoved?.(boardId),
+      former: { lists: new Map(), boards: new Map() },
       write: (fn) => store.transact(fn, { source: 'sync' }),
       stored: async () => {
         if (!(await store.stored())) throw new StorageFailure();

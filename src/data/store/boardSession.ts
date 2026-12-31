@@ -16,6 +16,8 @@ export interface BoardSnapshot {
    */
   archivable: boolean;
   removed?: 'deleted' | 'archived';
+  /** The board was deleted, and not by the user on this device. It can come back. */
+  gone?: true;
   notice?: string;
   noticeId?: number;
   recoveredTitle?: string;
@@ -49,6 +51,8 @@ export class BoardSession {
   private notice?: { text: string; id: number };
   private noticeCount = 0;
   private recovered?: string;
+  /** The user has deleted the board on this device. */
+  private isDeletedHere = false;
   private own = 0;
   private cached?: { deps: readonly unknown[]; snapshot: BoardSnapshot };
   /** The last view of each column (by its row's data), kept while its cards stay the same array. */
@@ -69,6 +73,16 @@ export class BoardSession {
       this.listeners.delete(listener);
     };
   };
+
+  /** A screen shows the board. */
+  get isWatched(): boolean {
+    return this.listeners.size > 0;
+  }
+
+  /** The user is about to delete the board on this device: it isn't `gone` then. */
+  deleteHere(): void {
+    this.isDeletedHere = true;
+  }
 
   private emit(): void {
     for (const listener of [...this.listeners]) listener();
@@ -92,7 +106,7 @@ export class BoardSession {
     const labels = state.index.labelsByBoard.get(this.boardId) ?? EMPTY_LABELS;
     const cards = columns.map((c) => state.index.cardsByColumn.get(c.id));
     const archivable = this.archivable();
-    const deps = [board, live === undefined, archivable, columns, labels, this.own, ...cards];
+    const deps = [board, live === undefined, this.isDeletedHere, archivable, columns, labels, this.own, ...cards];
     const hit = this.cached;
     if (hit && hit.deps.length === deps.length && hit.deps.every((d, i) => d === deps[i])) return hit.snapshot;
     const snapshot: BoardSnapshot = {
@@ -102,8 +116,10 @@ export class BoardSession {
       archivable,
     };
     if (!live) snapshot.removed = 'deleted';
-    else if (live.archived) snapshot.removed = 'archived';
-    if (this.notice) {
+    if (!live && !this.isDeletedHere) snapshot.gone = true;
+    if (live?.archived) snapshot.removed = 'archived';
+    // What there is to say about a board waits until it is back.
+    if (this.notice && !snapshot.gone) {
       snapshot.notice = this.notice.text;
       snapshot.noticeId = this.notice.id;
     }
@@ -133,7 +149,10 @@ export class BoardSession {
   private board(): Board | undefined {
     const row = this.store.getState().tables.boards.get(this.boardId);
     const live = row && !row.sync?.deleted ? row.data : undefined;
-    if (live) this.lastBoard = live;
+    if (live) {
+      this.lastBoard = live;
+      this.isDeletedHere = false;
+    }
     return live;
   }
 
@@ -269,6 +288,7 @@ export class BoardSession {
 
   deleteBoard(): void {
     if (!this.manageable()) return;
+    this.deleteHere();
     this.store.transact((tx) => ops.deleteBoard(tx, this.boardId));
   }
 

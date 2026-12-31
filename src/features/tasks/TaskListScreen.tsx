@@ -11,6 +11,7 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { AddBubble, AddBubbleInset } from '../../ui/components/AddBubble';
 import { BottomSearchField } from '../../ui/components/BottomSearchField';
+import { GoneNotice } from '../../ui/components/GoneNotice';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { TaskDetailsSheet } from './details/TaskDetailsSheet';
@@ -23,7 +24,7 @@ import { useTaskListScreen, type TaskListScreenProps } from './useTaskListScreen
 export function TaskListScreen(props: TaskListScreenProps) {
   const { source, account, meta, saveList, deleteList, onDeleted } = props;
   const {
-    name, accent, state, readOnly, local, sort, notices, env, details, openDetails, closeDetails, panel, open, closePanel, icon,
+    name, accent, state, readOnly, gone, typed, local, sort, notices, env, details, openDetails, closeDetails, panel, open, closePanel, icon,
     selection, toggle, select, selectAll, completeSelected, ids, apply, search, setSearch, searchKey, openSearch,
     batch, runMove, moving, retiringUid, refresh, rows, targets, shown, filtering, locked, showBubble, editable,
     rowActions, addTask, setPreferences,
@@ -41,7 +42,8 @@ export function TaskListScreen(props: TaskListScreenProps) {
         <List
           testID="task-list"
           modifiers={[
-            disabled(locked),
+            // What was typed can still be copied.
+            disabled(locked && !gone),
             listStyle('plain'),
             scrollDismissesKeyboard('interactively'),
             refreshable(async () => { await refresh(); }),
@@ -51,6 +53,7 @@ export function TaskListScreen(props: TaskListScreenProps) {
           ]}
         >
           <ListHeading title={name} color={accent} onGeometry={onHeadingGeometry} />
+          <GoneNotice what="list" gone={gone} typed={typed} />
           <ListRowsSection
             controller={source}
             shown={shown}

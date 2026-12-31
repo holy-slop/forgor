@@ -17,6 +17,8 @@ export interface ListSource {
     notice?: string;
     noticeId?: number;
     refusedEdit?: Extract<Action, { title: string }>;
+    /** The list was deleted, and not by the user on this device. It can come back. Then it is also `readOnly`. */
+    gone?: true;
   };
   dispatch(action: Action): boolean;
   /** Drops the refused in-place edit (a smart view's way out): its row shows the stored value. */

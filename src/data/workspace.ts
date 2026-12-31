@@ -414,6 +414,12 @@ export class Workspace implements StorageIssues {
     return this.boardSession(boardId);
   }
 
+  /** The session of a board that was deleted elsewhere while a screen shows it. */
+  goneBoardSession(boardId: string): BoardSession | undefined {
+    const session = this.boards.get(boardId);
+    return session?.isWatched && session.getSnapshot().gone ? session : undefined;
+  }
+
   /** On the connected backend when it has lists, else on the device. */
   createList(input: { name: string; color: string; icon?: string }): string {
     const backend = this.connection?.backend;
@@ -436,6 +442,7 @@ export class Workspace implements StorageIssues {
    */
   async deleteList(id: string): Promise<string | void> {
     if (await this.listHoldsOther(id)) return holdsOtherText('delete');
+    this.lists.get(id)?.deleteHere();
     this.store.transact((tx) => deleteList(tx, id));
     this.dropListSession(id);
     if (!this.store.getState().tables.lists.has(id)) await this.meta.removeList(id);
@@ -481,13 +488,15 @@ export class Workspace implements StorageIssues {
     }
   }
 
-  /** A list gone from the device: its cached session lets go (a route that holds it keeps its last state). */
+  /** A list gone from the device: its cached session lets go, unless a screen shows it. The list can come back there. */
   private dropListSession(id: string): void {
+    if (this.lists.get(id)?.isWatched) return;
     this.lists.get(id)?.dispose();
     this.lists.delete(id);
   }
 
   private dropBoardSession(id: string): void {
+    if (this.boards.get(id)?.isWatched) return;
     this.boards.get(id)?.dispose();
     this.boards.delete(id);
   }
@@ -499,6 +508,7 @@ export class Workspace implements StorageIssues {
   }
 
   async deleteBoard(id: string): Promise<void> {
+    this.boards.get(id)?.deleteHere();
     this.store.transact((tx) => deleteBoard(tx, id));
     this.dropBoardSession(id);
     await this.meta.forgetBoard(id);

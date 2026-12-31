@@ -80,9 +80,10 @@ export function useDevice(workspace: Workspace, account: AccountPlatform) {
   // Cards open in a details sheet over the current screen (board or smart results).
   const [openCard, setOpenCard] = useState<{ boardId: string; cardId: string } | null>(null);
   const openCardSheet = useCallback((boardId: string, cardId: string) => setOpenCard({ boardId, cardId }), []);
-  // A board deleted or archived takes its route and its card sheet with it.
+  // A board deleted here or archived takes its route and its card sheet with it. One deleted elsewhere takes only
+  // the sheet: its screen says so.
   const routeBoard = path[0]?.startsWith('deck:') ? path[0].slice('deck:'.length) : undefined;
-  if (routeBoard !== undefined && !open.some(b => b.id === routeBoard)) setPath([]);
+  if (routeBoard !== undefined && !open.some(b => b.id === routeBoard) && !workspace.goneBoardSession(routeBoard)) setPath([]);
   if (openCard && !open.some(b => b.id === openCard.boardId)) setOpenCard(null);
 
   // A smart route opens a card only while it is still the top screen.

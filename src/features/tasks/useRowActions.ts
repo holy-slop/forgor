@@ -6,7 +6,7 @@ import type { ListSource } from '../sources';
 import type { LatestList, TitleEditing } from './useKeyboardHandoff';
 
 /** Everything a task row can do; one stable object per screen, so memoised rows don't re-render. */
-export interface RowActions extends Omit<TitleEditing, 'handOffToNewRow' | 'suspend' | 'resume'> {
+export interface RowActions extends Omit<TitleEditing, 'handOffToNewRow' | 'suspend' | 'resume' | 'unsaved' | 'abandon'> {
   acceptDue?: (uid: string, title: string, due: string) => boolean;
   toggleCompleted: (uid: string, completed: boolean) => void;
   toggleCollapsed: (uid: string) => void;

@@ -14,6 +14,7 @@ import { DeckBoardScreen } from '../DeckBoardScreen';
 
 /** The column of each `List.ForEach` rendered (by its rows' column), in order. */
 const mockRendered: string[] = [];
+jest.mock('../../../platform/clipboard', () => ({ copyText: jest.fn() }));
 jest.mock('../../tasks/EditableTitle', () => ({
   EditableTitle: (props: EditableTitleProps) => jest.requireActual('react').createElement('EditableTitle', props),
 }));

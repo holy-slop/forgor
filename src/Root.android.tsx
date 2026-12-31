@@ -130,7 +130,7 @@ function Device({ workspace, account }: { workspace: Workspace; account: Account
     }
     if (value.startsWith('deck:')) {
       const id = value.slice('deck:'.length);
-      const session = workspace.existingBoardSession(id);
+      const session = workspace.existingBoardSession(id) ?? workspace.goneBoardSession(id);
       if (!session) return null;
       return <DeckBoardScreen session={session} meta={workspace.meta} onOpen={openCardSheet} sync={sync}
         deleteBoard={() => deleteBoard(id)} active={path.at(-1) === value && !openCard} />;

@@ -9,6 +9,7 @@ import type { ColumnView } from '../../data/store/boardSession';
 import { AddBubble, BUBBLE } from '../../ui/components/AddBubble';
 import { BarButton } from '../../ui/components/BarButton';
 import { BottomSearchField } from '../../ui/components/BottomSearchField';
+import { GoneNotice } from '../../ui/components/GoneNotice';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { Menu, MenuItem } from '../../ui/components/Menu';
 import { Refreshable } from '../../ui/components/Refreshable';
@@ -118,7 +119,7 @@ function Pages({ columns, current, select, children }: {
 export function DeckBoardScreen(props: BoardProps) {
   const { session, active, deleteBoard } = props;
   const {
-    board, columns, accent, removed, panel, show, settings, setSettings, openSettings, search, setSearch, searchKey, openSearch,
+    board, columns, accent, removed, gone, typed, panel, show, settings, setSettings, openSettings, search, setSearch, searchKey, openSearch,
     filtering, shown, alert, removal, entry, editing, view, setView, select, current, target, refresh, actions, ready, showBubble,
   } = useBoardScreen(props);
   const { titleInBar, onFirstRowVisibleChange } = useTitleInBar();
@@ -127,7 +128,7 @@ export function DeckBoardScreen(props: BoardProps) {
   // The search field takes Back before.
   useBack(!!editing && search === undefined, entry.close);
   const { readOnly } = entry;
-  const inColumns = view === 'columns';
+  const inColumns = view === 'columns' && !gone;
 
   const addColumn = !board.canManage ? (
     <EmptyState symbol="rectangle.stack" title="No Columns" message="This board has no columns yet." />
@@ -144,9 +145,9 @@ export function DeckBoardScreen(props: BoardProps) {
       actions={
         <>
           <BarButton icon={inColumns ? 'list.bullet' : 'rectangle.split.3x1'} label={inColumns ? 'Show as List' : 'Show as Columns'}
-            testID="view-switch" enabled={ready} onPress={() => setView(inColumns ? 'list' : 'columns')} />
-          <BarButton icon="magnifyingglass" label="Search this board" testID="board-search" enabled={ready} onPress={openSearch} />
-          <Menu trigger={open => <BarButton icon="ellipsis" label="Board options" testID="board-menu" onPress={open} />}>
+            testID="view-switch" enabled={ready && !gone} onPress={() => setView(inColumns ? 'list' : 'columns')} />
+          <BarButton icon="magnifyingglass" label="Search this board" testID="board-search" enabled={ready && !gone} onPress={openSearch} />
+          <Menu trigger={open => <BarButton icon="ellipsis" label="Board options" testID="board-menu" enabled={!gone} onPress={open} />}>
             {board.canManage ? <MenuItem label="Board Settings" testID="board-settings" icon="gearshape" onPress={() => openSettings('main')} /> : null}
             <MenuItem label="Refresh" testID="board-refresh" icon="arrow.clockwise" onPress={() => void refresh()} />
           </Menu>
@@ -159,7 +160,7 @@ export function DeckBoardScreen(props: BoardProps) {
         <AddBubble testID="add-card" label={'New card in ' + target.title} color={accent} onPress={() => entry.start(target.id)} />
       ) : undefined}
     >
-      <Box modifiers={[fillMaxSize(), ...(removed ? [turnedOff(true)] : [])]}>
+      <Box modifiers={[fillMaxSize(), ...(removed && !gone ? [turnedOff(true)] : [])]}>
         {!ready ? <LoadingState color={accent} fill /> : inColumns && current ? (
           <Column modifiers={[fillMaxSize()]}>
             <Row verticalAlignment="center" modifiers={[fillMaxWidth(), padding(ROW_SIDE_INSET, 0, 4, 0)]}>
@@ -177,8 +178,10 @@ export function DeckBoardScreen(props: BoardProps) {
           </Column>
         ) : (
           <Refreshable onRefresh={refresh}>
-            <Cards {...list} columns={shown} heading={<ListHeading title={board.title} color={accent} />}
-              end={columns.length ? list.end : <Column>{addColumn}{list.end}</Column>} onFirstRowVisibleChange={onFirstRowVisibleChange} />
+            <Cards {...list} view="list" columns={shown} heading={<ListHeading title={board.title} color={accent} />}
+              end={columns.length ? list.end : (
+                <Column>{gone ? <GoneNotice what="board" gone typed={typed} /> : addColumn}{list.end}</Column>
+              )} onFirstRowVisibleChange={onFirstRowVisibleChange} />
           </Refreshable>
         )}
       </Box>
@@ -195,7 +198,7 @@ export function DeckBoardScreen(props: BoardProps) {
         ) : null}
       </Sheet>
       {active && !panel && !settings ? alert : null}
-      {removal.alert}
+      {gone ? null : removal.alert}
     </Screen>
   );
 }

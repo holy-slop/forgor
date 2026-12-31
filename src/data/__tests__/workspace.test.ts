@@ -646,6 +646,51 @@ describe('Workspace with a backend', () => {
     await workspace.disconnect();
   });
 
+  it('a list deleted elsewhere while it is shown keeps its session, which works again when the list is back', async () => {
+    const { workspace } = await makeWorkspace();
+    const server = demo({ m: 'buy milk' });
+    await workspace.connect(server.adapter);
+    await workspace.sync();
+    const id = listIdOf(workspace, 'Work');
+    const session = workspace.listSession(id);
+    const told = jest.fn();
+    const off = session.subscribe(told);
+    server.lists.hidden.add(WORK.url);
+    await workspace.sync();
+    expect(workspace.existingListSession(id)).toBeUndefined();
+    expect(session.getSnapshot()).toMatchObject({ gone: true, readOnly: true, ui: { tasks: {} } });
+    told.mockClear();
+    server.lists.hidden.delete(WORK.url);
+    await workspace.sync();
+    expect(told).toHaveBeenCalled();
+    expect(workspace.existingListSession(id)).toBe(session);
+    expect(session.getSnapshot().gone).toBeUndefined();
+    expect(Object.values(session.getSnapshot().ui.tasks).map((task) => task.title)).toEqual(['buy milk']);
+    expect(session.dispatch({ type: 'rename', uid: 'm', title: 'buy oat milk' })).toBe(true);
+    await workspace.sync();
+    expect((await server.todos.listTodos(WORK.url))[0].ics).toContain('buy oat milk');
+    off();
+    await workspace.disconnect();
+  });
+
+  it('a list deleted here while it is shown is not gone, also once the server has deleted it', async () => {
+    const { workspace } = await makeWorkspace();
+    const server = demo();
+    await workspace.connect(server.adapter);
+    await workspace.sync();
+    const id = listIdOf(workspace, 'Work');
+    const session = workspace.listSession(id);
+    const seen: unknown[] = [];
+    const off = session.subscribe(() => seen.push(session.getSnapshot().gone));
+    await workspace.deleteList(id);
+    await workspace.sync();
+    expect(workspace.store.getState().tables.lists.has(id)).toBe(false);
+    expect(seen.length).toBeGreaterThan(1);
+    expect(seen.every((gone) => gone === undefined)).toBe(true);
+    off();
+    await workspace.disconnect();
+  });
+
   it('the scheduler uses the workspace timers', async () => {
     const delays: number[] = [];
     const timers = {
@@ -1131,6 +1176,29 @@ describe('Workspace with a boards backend', () => {
     await workspace.sync();
     expect(dispose).toHaveBeenCalledTimes(1);
     expect(workspace.boardSession(board)).not.toBe(session);
+    await workspace.disconnect();
+  });
+
+  it('a board deleted elsewhere while it is shown keeps its session, which works again when the board is back', async () => {
+    const { workspace } = await makeWorkspace();
+    const server = deckDemo();
+    await workspace.connect(server.adapter);
+    await workspace.sync();
+    const board = idWhere(workspace.store.getState().tables.boards, (b) => b.title === 'Plans');
+    const session = workspace.boardSession(board);
+    expect(workspace.goneBoardSession(board)).toBeUndefined();
+    const off = session.subscribe(() => {});
+    const listing = jest.spyOn(server.adapter.boards!, 'listContainers').mockResolvedValueOnce([]);
+    await workspace.sync({ full: true });
+    listing.mockRestore();
+    expect(workspace.existingBoardSession(board)).toBeUndefined();
+    expect(workspace.goneBoardSession(board)).toBe(session);
+    expect(session.getSnapshot()).toMatchObject({ gone: true, removed: 'deleted', columns: [], board: { title: 'Plans' } });
+    await workspace.sync({ full: true });
+    expect(workspace.goneBoardSession(board)).toBeUndefined();
+    expect(workspace.existingBoardSession(board)).toBe(session);
+    expect(session.getSnapshot().columns.map((c) => c.cards.map((card) => card.title))).toEqual([['Draft', 'Other']]);
+    off();
     await workspace.disconnect();
   });
 

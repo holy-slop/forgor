@@ -261,6 +261,8 @@ const reviewKept = (ctx: EngineContext, id: string, sync: BoardSync) => reviewKe
 /** The board and its rows (and its cards' drafts) leave the device: purged, their conflicts dropped, the workspace told. */
 export async function forgetBoard(ctx: EngineContext, id: string): Promise<void> {
   ctx.write((tx) => {
+    const remote = (tx.raw('boards', id)?.sync as BoardSync | undefined)?.remote;
+    if (remote) ctx.former.boards.set(remote.id, id);
     const contents = contentsOf(tx.state().tables, id);
     for (const [commentId] of contents.comments) tx.purge('comments', commentId);
     for (const [cardId] of contents.cards) {

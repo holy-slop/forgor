@@ -56,6 +56,10 @@ Every case and its result, with the numbers the code cites, is in the [conflict 
 
 ## Recovery rules
 
+- **Deleted elsewhere while open.** A list or board that a sync removes while its screen is open leaves the screen there with "This list was deleted." or "This board was deleted." (`gone` in the session's snapshot, `GoneNotice`). Nothing on it can be edited, searched or set, and its open sheets close; Back leaves it. A details sheet closes, too, without its unsaved changes.
+  - A title that was being typed is shown below the message, with Copy, if it differs from the stored one. In a list it stays there until the screen is left, also when the list is back. On a board it is a recovered title: when the board is back, + starts a card with it.
+  - When the list or board comes back while the app runs, it gets its id again (`EngineContext.former`), and the screen, which has kept its session, works again.
+  - Deleted by the user on this device, it leaves its screen as before, without the message. An archived board closes its screen.
 - A vanished list leaves Home counts and smart results. A list gone or read-only in the cloud with unsent work becomes a `containerGone` or `readOnly` conflict (Keep on This iPhone, Recreate List or Discard, with Copy). Signing out asks Remove or Keep (see [Sync and conflicts](#sync-and-conflicts)).
 - Queue one-time notices on their list or board; offline shows nothing, and refusals wait in Sync Issues (see [Sync and conflicts](#sync-and-conflicts)). A permanent refusal lets other tasks proceed. Try Again sends the refused change as typed; Discard My Change reverts it (Discard for a refused create). Offline, timeout, rate-limit and server failures resume: the sync scheduler retries stalled work with backoff; an authentication failure pauses sync until Sign In Again. A 412 goes to the merge.
 - Permissions are rechecked; a list found read-only refuses new edits on the device, and its unsent changes wait on its `readOnly` conflict (Keep on This iPhone or Discard). A change the server refuses keeps what was typed until Try Again or Discard My Change.

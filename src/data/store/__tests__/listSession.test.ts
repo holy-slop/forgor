@@ -35,6 +35,39 @@ describe('ListSession', () => {
     expect(stored(store)[ui.draftUid!]?.title).toBe('New');
   });
 
+  it('a list deleted elsewhere is gone and takes no edit until it is back', () => {
+    const store = makeStore();
+    seed(store, [t('a')]);
+    const s = new ListSession(store, 'L');
+    s.dispatch({ type: 'addAtEnd' });
+    expect(s.getSnapshot().gone).toBeUndefined();
+    store.transact((tx) => { tx.purge('tasks', 'r0'); tx.purge('lists', 'L'); }, { source: 'sync' });
+    expect(s.getSnapshot()).toMatchObject({ gone: true, readOnly: true });
+    expect(s.dispatch({ type: 'addAtEnd' })).toBe(false);
+    // The screen ends the edit.
+    expect(s.dispatch({ type: 'stopEditing' })).toBe(true);
+    expect(s.getSnapshot().ui).toMatchObject({ tasks: {}, editingUid: undefined });
+    seed(store, [t('a')]);
+    expect(s.getSnapshot()).toMatchObject({ readOnly: false });
+    expect(s.getSnapshot().gone).toBeUndefined();
+    expect(s.dispatch({ type: 'rename', uid: 'a', title: 'A' })).toBe(true);
+  });
+
+  it('a list deleted here is not gone, unless it is deleted elsewhere after it came back', () => {
+    const store = makeStore();
+    seed(store, []);
+    const s = new ListSession(store, 'L');
+    const purge = () => store.transact((tx) => tx.purge('lists', 'L'));
+    s.deleteHere();
+    purge();
+    expect(s.getSnapshot()).toMatchObject({ readOnly: false });
+    expect(s.getSnapshot().gone).toBeUndefined();
+    seed(store, []);
+    s.getSnapshot();
+    purge();
+    expect(s.getSnapshot().gone).toBe(true);
+  });
+
   it('setCompleted, indent and flatMove persist through the store', () => {
     const store = makeStore();
     seed(store, [t('a', { sortOrder: 1024 }), t('b', { sortOrder: 2048 }), t('c', { sortOrder: 3072 })]);

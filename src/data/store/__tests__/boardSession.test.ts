@@ -73,6 +73,25 @@ describe('BoardSession', () => {
     expect(() => session.updateBoard({ title: 'y' })).not.toThrow();
   });
 
+  it('a board deleted here is not gone; one deleted elsewhere is, and says nothing until it is back', () => {
+    const { store, session, board } = setup();
+    const row = store.getState().tables.boards.get(board)!;
+    const purge = () => store.transact((tx) => tx.purge('boards', board), { source: 'sync' });
+    session.deleteBoard();
+    expect(session.getSnapshot()).toMatchObject({ removed: 'deleted' });
+    expect(session.getSnapshot().gone).toBeUndefined();
+    store.transact((tx) => tx.putRow('boards', board, row));
+    expect(session.getSnapshot().removed).toBeUndefined();
+    purge();
+    expect(session.getSnapshot()).toMatchObject({ removed: 'deleted', gone: true });
+    session.recoverTitle('milk');
+    expect(session.getSnapshot()).toMatchObject({ recoveredTitle: 'milk' });
+    expect(session.getSnapshot().notice).toBeUndefined();
+    store.transact((tx) => tx.putRow('boards', board, row));
+    expect(session.getSnapshot()).toMatchObject({ recoveredTitle: 'milk', notice: expect.stringContaining('Tap Add') });
+    expect(session.getSnapshot().gone).toBeUndefined();
+  });
+
   it('archiveBoard sets removed archived', () => {
     const { store, session, board } = setup();
     store.setSync('boards', board, { backend: 'deck' });

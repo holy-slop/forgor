@@ -11,6 +11,7 @@ import { launchPlan } from './helpers/launch';
 
 const mockFields = new Map<string, EditableTitleProps>();
 const mockForEachMounts = { count: 0 };
+jest.mock('../../../platform/clipboard', () => ({ copyText: jest.fn() }));
 jest.mock('../../tasks/EditableTitle', () => ({
   EditableTitle: (props: EditableTitleProps) => {
     mockFields.set(props.uid, props);

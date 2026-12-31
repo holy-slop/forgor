@@ -196,7 +196,8 @@ async function applyListing(ctx: EngineContext, listing: RemoteList[], pass: Pas
         id = kept;
       }
       if (!id) {
-        const newId = tx.newId();
+        const former = ctx.former.lists.get(cloud.ref.href);
+        const newId = former !== undefined && !tx.raw('lists', former) ? former : tx.newId();
         const order = cloud.fields.order ?? maxOrder + 1;
         maxOrder = Math.max(maxOrder, order);
         const data = withFields({ id: newId, name: '', color: '', order, readOnly: cloud.readOnly }, cloudFields(cloud, order));
@@ -582,6 +583,8 @@ function returnHome(ctx: EngineContext, tx: Tx, taskId: string, task: Row<TaskRe
 export async function forgetList(ctx: EngineContext, id: string, options: { discard?: boolean } = {}): Promise<void> {
   ctx.write((tx) => {
     const list = tx.raw('lists', id);
+    const href = (list?.sync as ListSync | undefined)?.remote?.href;
+    if (href !== undefined) ctx.former.lists.set(href, id);
     for (const [taskId, task] of taskRows(ctx, tx.state().tables, id)) {
       if (list && movedIn(list, task)) {
         if (options.discard && returnHome(ctx, tx, taskId, task)) continue;

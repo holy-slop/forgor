@@ -12,6 +12,7 @@ import { Fragment, useMemo, type ComponentProps } from 'react';
 import type { ColumnView } from '../../data/store/boardSession';
 import { AddBubble, AddBubbleInset } from '../../ui/components/AddBubble';
 import { BottomSearchField } from '../../ui/components/BottomSearchField';
+import { GoneNotice } from '../../ui/components/GoneNotice';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { EmptyState, LoadingState } from '../../ui/components/States';
 import { rowChrome, secondaryText } from '../../ui/theme';
@@ -51,9 +52,10 @@ function Header({ column, accent, chrome = true }: { column: ColumnView; accent:
   );
 }
 
-function BoardMenu({ settings, refresh }: { settings: () => void; refresh: () => void }) {
+function BoardMenu({ off, settings, refresh }: { off: boolean; settings: () => void; refresh: () => void }) {
   return (
-    <Menu label="Board options" systemImage="ellipsis" testID="board-menu" modifiers={[accessibilityLabel('Board options')]}>
+    <Menu label="Board options" systemImage="ellipsis" testID="board-menu"
+      modifiers={[accessibilityLabel('Board options'), disabled(off)]}>
       <Button label="Board Settings" systemImage="gearshape" testID="board-settings"
         modifiers={[accessibilityLabel('Board Settings')]} onPress={settings} />
       <Button label="Refresh" systemImage="arrow.clockwise" testID="board-refresh"
@@ -65,7 +67,7 @@ function BoardMenu({ settings, refresh }: { settings: () => void; refresh: () =>
 export function DeckBoardScreen(props: BoardProps) {
   const { session, active, deleteBoard } = props;
   const {
-    board, columns, accent, removed, panel, show, settings, setSettings, openSettings, search, setSearch, searchKey, openSearch,
+    board, columns, accent, removed, gone, typed, panel, show, settings, setSettings, openSettings, search, setSearch, searchKey, openSearch,
     filtering, shown, cardCount, alert, removal, entry, editing, view, setView, select, current, target, refresh, actions, ready,
     showBubble,
   } = useBoardScreen(props);
@@ -91,10 +93,15 @@ export function DeckBoardScreen(props: BoardProps) {
     </Menu>
   );
   return (
-    <Toolbar modifiers={[navigationTitle(view === 'columns' || titleInBar ? board.title : ''), toolbarTitleDisplayMode('inline')]}>
-      <ZStack alignment="bottomTrailing" modifiers={[disabled(removed)]}>
+    <Toolbar modifiers={[navigationTitle((view === 'columns' && !gone) || titleInBar ? board.title : ''), toolbarTitleDisplayMode('inline')]}>
+      <ZStack alignment="bottomTrailing" modifiers={[disabled(removed && !gone)]}>
         <VStack spacing={0} modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
-          {!ready ? (
+          {gone ? (
+            <List modifiers={listModifiers}>
+              <ListHeading title={board.title} color={accent} onGeometry={onHeadingGeometry} />
+              <GoneNotice what="board" gone typed={typed} />
+            </List>
+          ) : !ready ? (
             <LoadingState color={accent} />
           ) : view === 'list' ? (
             <List modifiers={[...listModifiers, animation(Animation.easeOut({ duration: 0.2 }), cardCount + entry.draftRows())]}>
@@ -154,22 +161,22 @@ export function DeckBoardScreen(props: BoardProps) {
           ) : null}
         </BottomSheet>
         {active && !panel && !settings ? alert : null}
-        {removal.alert}
+        {gone ? null : removal.alert}
       </ZStack>
       <Toolbar.Content>
         <ToolbarItem placement="principal">
           <Picker testID="view-switch" selection={view} onSelectionChange={setView}
-            modifiers={[pickerStyle('segmented'), frame({ width: 178 }), accessibilityLabel('Board view')]}>
+            modifiers={[pickerStyle('segmented'), disabled(gone), frame({ width: 178 }), accessibilityLabel('Board view')]}>
             <Text modifiers={[tag('list')]}>List</Text>
             <Text modifiers={[tag('columns')]}>Columns</Text>
           </Picker>
         </ToolbarItem>
         <ToolbarItem placement="topBarTrailing">
           <Button label="Search" systemImage="magnifyingglass" testID="board-search"
-            modifiers={[accessibilityLabel('Search this board'), disabled(!ready)]} onPress={openSearch} />
+            modifiers={[accessibilityLabel('Search this board'), disabled(!ready || gone)]} onPress={openSearch} />
         </ToolbarItem>
         <ToolbarItem placement="topBarTrailing">
-          <BoardMenu settings={() => openSettings('main')} refresh={() => void refresh()} />
+          <BoardMenu off={gone} settings={() => openSettings('main')} refresh={() => void refresh()} />
         </ToolbarItem>
       </Toolbar.Content>
     </Toolbar>

@@ -156,6 +156,25 @@ export function useKeyboardHandoff(controller: TitleSource, latest: LatestList, 
       resume() {
         suspended.current = false;
       },
+      unsaved(stored) {
+        for (const field of [...fields.values()]) field.settle?.();
+        const { editingUid, draftUid } = controller.getSnapshot().ui;
+        const typed = [...new Set([...drafts.keys(), editingUid, draftUid])].flatMap(uid => {
+          const title = uid === undefined ? '' : knownTitle(uid).trim();
+          return title && title !== stored[uid!]?.title.trim() ? [title] : [];
+        });
+        return typed.join('\n');
+      },
+      abandon() {
+        suspended.current = false;
+        removingRef.current = undefined;
+        focusedRef.current = undefined;
+        drafts.clear();
+        fresh.clear();
+        setRetiring(undefined);
+        const { editingUid, draftUid } = controller.getSnapshot().ui;
+        if (editingUid !== undefined || draftUid !== undefined) controller.dispatch({ type: 'stopEditing' });
+      },
       startEditing(uid) {
         if (blocked()) return;
         const { editingUid: prev } = controller.getSnapshot().ui;

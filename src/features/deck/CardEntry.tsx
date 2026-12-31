@@ -14,9 +14,16 @@ import { entryRows, entryStillVisible, insertCard, rowLeading, runLeading, type 
 import { CardLines } from './CardLines';
 import { LeadingControl, LeadingMark } from './RowLeading';
 
+const hasColumn = (session: BoardSession, id: string) => session.getSnapshot().columns.some(column => column.id === id);
+
 /** Saves a field's text; an unchanged title (ignoring outer spaces) is never written. */
 function save(session: BoardSession, column: string, field: Field, text: string): string | undefined {
-  if (field.card === undefined) return insertCard(session, column, field.index, text) || undefined;
+  if (field.card === undefined) {
+    const id = insertCard(session, column, field.index, text);
+    // The column has gone, or the whole board.
+    if (!id && !hasColumn(session, column)) session.recoverTitle(text);
+    return id || undefined;
+  }
   if (text !== field.initial.trim()) {
     const card = session.card(field.card);
     if (!card) session.recoverTitle(text);
@@ -237,7 +244,7 @@ export function useCardEntry(session: BoardSession, options: {
   }, [retiring, deadlines]);
 
   // The field's card left its column (refresh, another device): save or keep the text, end.
-  const visible = !field || entryStillVisible(session, field.column, field);
+  const visible = !field || (hasColumn(session, field.column) && entryStillVisible(session, field.column, field));
   useEffect(() => {
     if (visible || finished.current || active.current !== field) return;
     ops.close();

@@ -1,6 +1,10 @@
+import { Column } from '@expo/ui/jetpack-compose';
+import { fillMaxWidth } from '@expo/ui/jetpack-compose/modifiers';
+
 import { useFontScale } from '../../../modules/forgor-compose';
 import { AddBubble, BUBBLE } from '../../ui/components/AddBubble';
 import { BottomSearchField } from '../../ui/components/BottomSearchField';
+import { GoneNotice } from '../../ui/components/GoneNotice';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { Refreshable } from '../../ui/components/Refreshable';
@@ -17,7 +21,7 @@ import { useTaskListScreen, type TaskListScreenProps } from './useTaskListScreen
 export function TaskListScreen(props: TaskListScreenProps) {
   const { source, account, meta, saveList, deleteList, onDeleted } = props;
   const {
-    name, accent, state, readOnly, local, sort, notices, env, details, openDetails, closeDetails, panel, open, closePanel, icon,
+    name, accent, state, readOnly, gone, typed, local, sort, notices, env, details, openDetails, closeDetails, panel, open, closePanel, icon,
     selection, toggle, select, selectAll, completeSelected, ids, apply, search, setSearch, searchKey, openSearch,
     batch, runMove, moving, editing, refresh, rows, targets, shown, filtering, locked, showBubble, editable,
     rowActions, addTask, setPreferences,
@@ -71,7 +75,12 @@ export function TaskListScreen(props: TaskListScreenProps) {
           onInfo={openDetails}
           selection={selection}
           onSelect={toggle}
-          heading={<ListHeading title={name} color={accent} />}
+          heading={gone || typed !== undefined ? (
+            <Column modifiers={[fillMaxWidth()]}>
+              <ListHeading title={name} color={accent} />
+              <GoneNotice what="list" gone={gone} typed={typed} />
+            </Column>
+          ) : <ListHeading title={name} color={accent} />}
           end={<ScreenEnd />}
           bottomInset={readOnly || selection ? 0 : BUBBLE}
           onFirstRowVisibleChange={onFirstRowVisibleChange}

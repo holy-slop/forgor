@@ -9,7 +9,7 @@ type Accent = { color?: string };
 export function EmptyState({ symbol, title, message, action, color = DEFAULT_LIST_COLOR }: Accent & {
   symbol: NonNullable<ComponentProps<typeof ContentUnavailableView>['systemImage']>;
   title: string;
-  message: string;
+  message?: string;
   action?: { label: string; onPress: () => void; testID?: string };
 }) {
   return (
