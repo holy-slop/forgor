@@ -209,12 +209,13 @@ describe('text that is left when Done is tapped', () => {
     await act(async () => root.unmount());
   });
 
-  test.each(['tag-field', 'subtask-input'])('a letter in %s heard after a subtask was opened changes nothing', async id => {
+  test.each(['tag-field', 'subtask-input'])('a letter or Return in %s heard after a subtask was opened changes nothing', async id => {
     const { root, get, type, press, source, subtasks } = await open();
     await type(id, 'Sec');
-    const late = get(id).onChangeText;
+    const { onChangeText: late, onSubmit: lateReturn } = get(id);
     await press('subtask-s');
     await act(async () => late('Seco'));
+    await act(async () => lateReturn('Seco'));
     await press('details-cancel');
     await press('details-done');
     if (id === 'tag-field') expect(source.getSnapshot().ui.tasks.a.tags).toEqual(['home', 'Sec']);
