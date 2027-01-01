@@ -346,6 +346,14 @@ describe('Columns', () => {
     expect(screen.spoken('add-card')).toBe('New card in In progress');
   });
 
+  test('a pager that fails to follow its column leaves the board on the one it shows', async () => {
+    await show({}, 'columns');
+    await act(async () => { pages().onCurrentPageChange(1); pages().onSettledPageChange(1); });
+    mockPager.scrollToPage.mockRejectedValueOnce(new Error('no pager'));
+    await act(async () => fx.session.deleteColumn(fx.columns.todo));
+    expect(screen.spoken('add-card')).toBe('New card in Done');
+  });
+
   test('cards have no swipe actions there', async () => {
     await show({}, 'columns');
     expect(screen.all('SwipeAction')).toHaveLength(0);
@@ -402,6 +410,67 @@ describe('Columns', () => {
       expect(titles(fx.columns.todo)[0]).toBe('Book a photographer');
       expect(pageNo()).toBe('Page 1 of 3');
       expect(mockPager.animateScrollToPage).toHaveBeenLastCalledWith(0);
+    });
+
+    describe('before the turn has been drawn', () => {
+      const ends = async (page: string, column: string, scrolls: number[][]) => {
+        expect(pageNo()).toBe(page);
+        expect(mockPager.animateScrollToPage.mock.calls).toEqual(scrolls);
+        expect((await fx.meta.getBoardPrefs(fx.board))?.currentColumnId).toBe(column);
+      };
+
+      test('a drop on the page that was leaving keeps that page', async () => {
+        await show({}, 'columns');
+        await act(async () => {
+          area().onTurn(1);
+          area().onMove({ id: fx.cards.photographer, collection: fx.columns.todo, before: fx.cards.announcement });
+        });
+        expect(titles(fx.columns.todo)[0]).toBe('Book a photographer');
+        await ends('Page 1 of 3', fx.columns.todo, []);
+      });
+
+      test('a drop on the page that was coming goes there', async () => {
+        await show({}, 'columns');
+        await act(async () => {
+          area().onTurn(1);
+          area().onMove({ id: fx.cards.photographer, collection: fx.columns.doing });
+        });
+        expect(titles(fx.columns.doing)).toContain('Book a photographer');
+        await ends('Page 2 of 3', fx.columns.doing, [[1]]);
+      });
+
+      test('a cancel stays on the first page', async () => {
+        await show({}, 'columns');
+        await act(async () => { area().onTurn(1); area().onCancel(); });
+        await ends('Page 1 of 3', fx.columns.todo, []);
+      });
+
+      test('a second turn goes one page further, and a cancel then goes back to the first', async () => {
+        await show({}, 'columns');
+        await act(async () => { area().onTurn(1); area().onTurn(1); });
+        await ends('Page 3 of 3', fx.columns.done, [[2]]);
+        await act(async () => { area().onTurn(-1); area().onCancel(); });
+        await ends('Page 1 of 3', fx.columns.todo, [[2], [0]]);
+      });
+
+      test('a turn goes on from the page that a swipe has just reached', async () => {
+        await show({}, 'columns');
+        await act(async () => { pages().onCurrentPageChange(1); area().onTurn(1); });
+        await ends('Page 3 of 3', fx.columns.done, [[2]]);
+        await act(async () => area().onCancel());
+        await ends('Page 2 of 3', fx.columns.doing, [[2], [1]]);
+      });
+    });
+
+    test('a turn that the pager fails to make leaves the board on the page it shows, and can be made again', async () => {
+      await show({}, 'columns');
+      mockPager.animateScrollToPage.mockRejectedValueOnce(new Error('no pager'));
+      await turn(1);
+      expect(pageNo()).toBe('Page 1 of 3');
+      expect(screen.spoken('add-card')).toBe('New card in To do');
+      await turn(1);
+      expect(mockPager.animateScrollToPage.mock.calls).toEqual([[1], [1]]);
+      expect(pageNo()).toBe('Page 2 of 3');
     });
 
     test('a cancelled drag that turned no page leaves it alone', async () => {

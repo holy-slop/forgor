@@ -142,14 +142,13 @@ internal class Lift(
   val start: Offset,
   /** From the row's top left to the finger. */
   private val grip: Offset,
-  val size: Size
+  val size: Size,
+  val carry: Carry
 ) {
   var finger by mutableStateOf(start)
   var target: DropTarget? = null
   var line by mutableStateOf<Rect?>(null)
-  var hasScrolled = false
-  var isHeld by mutableStateOf(true)
-    private set
+  val isHeld get() = carry.isHeld
 
   private var place by mutableStateOf(Offset.Zero)
   val topLeft get() = if (isHeld) finger - grip else place
@@ -158,10 +157,13 @@ internal class Lift(
   var flown by mutableFloatStateOf(0f)
     private set
 
-  fun letGo() {
-    place = topLeft
+  /** False: it had been let go before. */
+  fun letGo(): Boolean {
+    val last = topLeft
+    if (!carry.end()) return false
+    place = last
     line = null
-    isHeld = false
+    return true
   }
 
   fun fly(from: Offset, to: Offset, done: Float) {
@@ -185,7 +187,6 @@ internal class DragArea(private val props: DragAreaProps, private val onDrop: (D
   var haptics: HapticFeedback? = null
   var density = Density(1f)
   var isRtl = false
-  private var pages = PageTurner(0f, 0f)
   private var lastDrop = 0
 
   fun add(list: DropList): () -> Unit {
@@ -237,11 +238,13 @@ internal class DragArea(private val props: DragAreaProps, private val onDrop: (D
     val id = row.id ?: return null
     val outline = list.outlines[row.collection] ?: return null
     val landing = outline.placeOf(id) ?: return null
-    pages = PageTurner(coordinates?.size?.width?.toFloat() ?: return null, px(PAGE_EDGE.value))
+    val pages = PageTurner(coordinates?.size?.width?.toFloat() ?: return null, px(PAGE_EDGE.value))
+    val home = Place(row.collection, landing)
     haptics?.performHapticFeedback(HapticFeedbackType.LongPress)
     return Lift(
-      id, outline.block(id).toSet(), Place(row.collection, landing), list, finger,
-      grip = finger - Offset(frame.left, frame.top + row.top), size = Size(frame.width, row.bottom - row.top)
+      id, outline.block(id).toSet(), home, list, finger,
+      grip = finger - Offset(frame.left, frame.top + row.top), size = Size(frame.width, row.bottom - row.top),
+      Carry(id, home, finger.x, finger.y, px(HELD_STILL.value), pages)
     ).also { lift = it }
   }
 
@@ -276,16 +279,12 @@ internal class DragArea(private val props: DragAreaProps, private val onDrop: (D
   /** One frame of a drag. */
   fun step(lift: Lift, now: Long, seconds: Float) {
     if (!lift.isHeld) return
-    if (!isEnabled || outlines().values.none { lift.id in it.ids }) return cancel(lift)
+    if (!lift.carry.goesOn(isEnabled, outlines())) return cancel(lift)
     val (list, frame) = listAt(lift.finger.x) ?: return aim(lift)
     val (top, bottom) = list.viewport.let { it.start to it.endInclusive }
     val speed = edgeScroll(lift.finger.y - frame.top - top, bottom - top, px(SCROLL_EDGE.value), px(SCROLL_SPEED.value))
-    if (speed != 0f && list.scroll(speed * seconds)) lift.hasScrolled = true
-    // Lifting a row beside the edge doesn't turn the page yet.
-    if (props.turnsPages.value && kotlin.math.abs(lift.finger.x - lift.start.x) > px(HELD_STILL.value)) {
-      val side = pages.hold(lift.finger.x, now)
-      if (side != 0) onTurn(if (isRtl) -side else side)
-    }
+    if (speed != 0f && list.scroll(speed * seconds)) lift.carry.hasScrolled = true
+    if (props.turnsPages.value) lift.carry.turn(lift.finger.x, now, isRtl).let { if (it != 0) onTurn(it) }
     aim(lift)
   }
 
@@ -318,11 +317,9 @@ internal class DragArea(private val props: DragAreaProps, private val onDrop: (D
   private fun drop(lift: Lift) {
     // The finger may have moved since the last frame.
     aim(lift)
-    val target = lift.target ?: return
+    val target = lift.target
     val now = outlines()
-    // What is under a finger that only held the row can be other rows, which a sync moved there.
-    val isStill = !lift.hasScrolled && (lift.finger - lift.start).getDistance() < px(HELD_STILL.value)
-    if (isStill || stays(lift.id, target, lift.home, now)) return
+    if (target == null || !lift.carry.isDrop(target, lift.finger.x, lift.finger.y, now)) return
     val (list, frame) = listAt(lift.finger.x) ?: return
     val outline = now[target.collection]
     val isSameGap = outline?.placeOf(lift.id)?.before == target.landing.before && outline?.ids?.contains(lift.id) == true
@@ -332,15 +329,12 @@ internal class DragArea(private val props: DragAreaProps, private val onDrop: (D
       frame.top + restingTop(target.y, if (list === lift.list) list.topOf(lift.id) else null, height, isSameGap)
     )
     val number = ++lastDrop
-    settle(lift, guess, number)
-    onDrop(DropEvent(number, lift.id, target.collection, target.landing.before, target.landing.parent))
+    if (settle(lift, guess, number)) onDrop(DropEvent(number, lift.id, target.collection, target.landing.before, target.landing.parent))
   }
 
   /** Puts a row back that the finger still holds. A dropped one is on its way and arrives. */
   fun cancel(lift: Lift? = this.lift) {
-    if (lift == null || !lift.isHeld) return
-    settle(lift, null, null)
-    onCancel()
+    if (lift != null && settle(lift, null, null)) onCancel()
   }
 
   /** How far to the side a row goes to be [depth] deep. */
@@ -360,15 +354,15 @@ internal class DragArea(private val props: DragAreaProps, private val onDrop: (D
 
   /**
    * Flies the row to its place: [guess], until JavaScript has answered the drop [number] and the lists tell where
-   * it really is. That is its old place if the move was refused.
+   * it really is. That is its old place if the move was refused. False: it was on its way already.
    */
-  private fun settle(lift: Lift, guess: Offset?, number: Int?) {
+  private fun settle(lift: Lift, guess: Offset?, number: Int?): Boolean {
+    if (!lift.letGo()) return false
     val from = lift.topLeft
-    lift.letGo()
     val scope = scope
     if (scope == null) {
       this.lift = null
-      return
+      return true
     }
     scope.launch {
       val millis = MOVE_MILLIS * (currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f)
@@ -387,6 +381,7 @@ internal class DragArea(private val props: DragAreaProps, private val onDrop: (D
     }.invokeOnCompletion {
       if (this.lift === lift) this.lift = null
     }
+    return true
   }
 
   // endregion

@@ -79,7 +79,7 @@ The props are documented in `modules/forgor-compose/src/ReorderableList.tsx` and
 Task lists and boards drag between levels, columns and pages. A `DragArea` (`modules/forgor-compose/src/DragArea.tsx`) is around their lists and does all of the dragging. Each `ReorderableList` in it only says where its rows are (`dropPlaceOf`) and scrolls.
 
 - **Why not in the list.** In Columns every page is a list of its own, and the page that the finger came down on can leave the screen during the drag. Whatever follows the finger, draws the line and the lifted row, and lands it, must outlive the page.
-- **The rules are iOS's.** `Outline.kt` and `DropTarget.kt` port `Outline.swift` and `DragLanding.swift` of `modules/native-drag`, with their tests. Change both.
+- **The rules are iOS's.** `Outline.kt` and `DropTarget.kt` port `Outline.swift` and `DragLanding.swift` of `modules/native-drag`, with their tests. Change both. `Carry.kt` decides when the page turns, whether letting go is a drop, and when the row is put back; `DragAreaView.kt` only measures and draws.
 - **A page that isn't shown can still say that it is on the screen.** A pager keeps the neighbours of the current page composed without placing them, and their `LayoutCoordinates` stay attached with the last position. Ask only lists that are placed (`whilePlaced` in `DragAreaView.kt`).
 - **The lifted row is a picture** that its own list keeps drawing (`Modifier.carried`), so that row stays composed wherever the list and the pages go. This also keeps its page.
 - **After a drop** the row flies to its place, which the list tells once JavaScript has answered. So `onMove` changes the data before it returns here, too.

@@ -68,6 +68,10 @@ function Pages({ columns, current, select, children }: {
   /** `moving` until the pager rests after a jump, which a finger may have stopped on another page. */
   const jump = useRef<'none' | 'moving' | 'rests'>('none');
   const ended = useRef(() => {});
+  /** Nothing comes after a failed scroll: the board goes back to the page on screen, unless a later jump is on its way. */
+  const fail = () => {
+    if (jumps.current <= 1) jump.current = 'rests';
+  };
   useEffect(() => {
     const from = at.current;
     if (from.index === index && from.id === current.id) return;
@@ -76,12 +80,15 @@ function Pages({ columns, current, select, children }: {
     // The same column in another place shows no movement.
     const isSame = from.id === current.id;
     if (isSame) {
-      pager.current?.scrollToPage(index).catch(() => {});
+      pager.current?.scrollToPage(index).catch(() => {
+        fail();
+        ended.current();
+      });
       return;
     }
     jumps.current++;
     jump.current = 'moving';
-    pager.current?.animateScrollToPage(index).catch(() => {}).finally(() => {
+    pager.current?.animateScrollToPage(index).catch(fail).finally(() => {
       jumps.current--;
       ended.current();
     });
@@ -117,23 +124,37 @@ function Pages({ columns, current, select, children }: {
   );
 }
 
-/** The pages during a drag: one held at the screen's edge turns them, and the one that it ends on is selected. */
+/**
+ * The pages during a drag: one held at the screen's edge turns them, and the one that it ends on is selected. A turn
+ * and what follows it can both arrive before the board has been drawn again, so the column is kept here as well.
+ */
 function useDragPages({ columns, current, select, drops }: Pick<ReturnType<typeof useBoardScreen>, 'columns' | 'current' | 'select' | 'drops'>) {
+  /** The column that was selected last, drawn or not. */
+  const latest = useRef(current?.id);
+  useLayoutEffect(() => { latest.current = current?.id; }, [current?.id]);
   /** The column that was selected before the first turn. */
   const home = useRef<string>(undefined);
   const show = (id: string | undefined) => {
-    if (id !== current?.id && columns.some(column => column.id === id)) select(id!);
+    if (id === undefined || id === latest.current || !columns.some(column => column.id === id)) return;
+    latest.current = id;
+    select(id);
   };
   return {
+    /** Every other way to another page. */
+    select(id: string) {
+      latest.current = id;
+      select(id);
+    },
     turn(by: number) {
-      if (!current) return;
-      home.current ??= current.id;
-      show(columns[columns.indexOf(current) + by]?.id);
+      const from = columns.find(column => column.id === latest.current) ?? current;
+      if (!from) return;
+      home.current ??= from.id;
+      show(columns[columns.indexOf(from) + by]?.id);
     },
     turnBack() {
       const id = home.current;
       home.current = undefined;
-      if (id !== undefined) show(id);
+      show(id);
     },
     drop(move: DragMove) {
       home.current = undefined;
@@ -201,11 +222,11 @@ export function DeckBoardScreen(props: BoardProps) {
                   <Menu trigger={open => <BarButton icon="rectangle.stack" label="Jump to column" testID="jump-menu" tint={accent} onPress={open} />}>
                     {columns.map(({ id, title }) => (
                       <MenuItem key={id} label={title} testID={'jump-' + id} accessibilityLabel={'Go to ' + title} selected={id === current.id}
-                        onPress={() => select(id)} />
+                        onPress={() => pages.select(id)} />
                     ))}
                   </Menu>
                 </Row>
-                <Pages columns={shown} current={current} select={select}>
+                <Pages columns={shown} current={current} select={pages.select}>
                   {column => <Refreshable onRefresh={refresh}><Cards {...list} columns={[column]} /></Refreshable>}
                 </Pages>
               </Column>
@@ -225,7 +246,7 @@ export function DeckBoardScreen(props: BoardProps) {
         <PageDots count={columns.length} current={columns.indexOf(current)}
           modifiers={[align('bottomCenter'), systemBarsPadding({ bottom: true }), padding(0, 0, 0, DOTS_BOTTOM)]} />
       ) : null}
-      <BoardSheet panel={panel} show={show} actions={actions} select={select} alert={active ? alert : null} />
+      <BoardSheet panel={panel} show={show} actions={actions} select={pages.select} alert={active ? alert : null} />
       <Sheet isPresented={!!settings} onClose={() => setSettings(undefined)} containerColor={surfaceContainer}>
         {settings ? (
           <BoardSettings session={session} start={settings === 'main' ? undefined : settings} deleteBoard={deleteBoard}
