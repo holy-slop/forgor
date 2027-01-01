@@ -6,6 +6,8 @@ public class NativeDragModule: Module {
   public func definition() -> ModuleDefinition {
     Name("NativeDrag")
 
+    // Never unregistered, although @expo/ui recommends it: the registry is shared, and after a reload the
+    // old module can go after the new one has registered. Unknown modifiers are ignored without an error.
     OnCreate {
       ViewModifierRegistry.register("dragContainer") { params, appContext, dispatcher in
         var modifier = try DragContainerModifier(from: params, appContext: appContext)
@@ -16,12 +18,6 @@ public class NativeDragModule: Module {
         try DropZoneModifier(from: params, appContext: appContext)
       }
       ViewModifierRegistry.register("endEditingOnTapOutside") { _, _, _ in EndEditingOnTapOutside() }
-    }
-
-    OnDestroy {
-      ViewModifierRegistry.unregister("dragContainer")
-      ViewModifierRegistry.unregister("dropZone")
-      ViewModifierRegistry.unregister("endEditingOnTapOutside")
     }
 
     ExpoUIView(DragRowsView.self)

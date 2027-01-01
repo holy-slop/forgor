@@ -50,6 +50,7 @@ Our own Swift code, for what `@expo/ui` can't do. The comments in `modules/nativ
 
 ### Dragging
 
+- **The modifiers stay registered for good.** `ViewModifierRegistry` is one table for the whole app. If the module unregistered them in `OnDestroy`, a reload could remove what the new module has just registered, and dragging would stop without an error until the app is restarted.
 - **Why not the system's reordering.** `List.ForEach onMove` only reports the gap between two rows: no level, no other column. iOS 27's new reordering API names the column too, but no level and no empty column, and it can't turn pages. It also stops working when SwiftUI's own `dragContainer` is added (ours only shares the name). `List`'s reordering also takes the touch from `.draggable`. Home and Board Settings still use `onMove`, which is enough there.
 - **A row's button blocks an ordinary long press**, because it reacts as soon as the finger is down. `RowPress` therefore can't be prevented by other gesture recognisers.
 - **Lifting a row cancels the touch's other recognisers** (`cancelOtherGestures`). Otherwise letting go taps the row.
@@ -63,7 +64,7 @@ Our own Swift code, for what `@expo/ui` can't do. The comments in `modules/nativ
 - **Don't take the text out of the field later instead.** While `text` is assigned, UIKit handles the keys that are still waiting, so with fast typing two entries were joined into one.
 - **Don't call `clear()` after a submit.** It arrives late and can delete the first letters of the next entry. It is for text that was not submitted, for example after a tap on a suggested tag.
 - `onChangeText` reports edits only, not that Return emptied the field. Reset your copy of the text in `onSubmit`.
-- Both sheets' fields go through `useEntryField` (`src/ui/details/useEntryField.ts`). It adds one entry per pasted line, and knows which text was used while `clear()` is still on its way. It sees the lines only if UIKit leaves the line breaks in the field's text ([Backlog](backlog.md#ios)).
+- Both sheets' fields go through `useEntryField` (`src/ui/details/useEntryField.ts`). It adds one entry per pasted line, and knows which text was used while `clear()` is still on its way. On the phone it never gets any: UIKit has replaced the line breaks by then, so a paste is one entry. The owner is fine with that.
 
 ### Ending editing by a tap outside
 

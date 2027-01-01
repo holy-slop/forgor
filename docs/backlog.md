@@ -50,7 +50,6 @@ Accepted for now. Those about typing need JavaScript to be busy at that moment.
 ## iOS
 
 - Two lines pasted over a selected text that is the same as the second ("Milk", "Eggs" over "Eggs") are taken for a word with its Return and become "MilkEggs". The field doesn't report the selection from before the edit. (`ui/lineEdit.ts` `brokenText`)
-- Several lines pasted into Add Tag or Add Subtask become one entry if UIKit's one-line field turns their line breaks into spaces, which it probably does; not checked on a phone. JavaScript adds one entry per line as soon as the breaks reach it. Otherwise the Swift field has to report the pasted text itself (`shouldChangeCharactersIn`). (`modules/native-drag/ios/EntryField.swift`, `ui/details/useEntryField.ts`)
 - In a smart list, a new row jumps to the end of its section when the row above leaves. Android keeps it in place. (`above` in `features/smart/sections.ts`, `features/smart/useSmartRows.tsx`)
 
 ## Refactors and follow-ups
