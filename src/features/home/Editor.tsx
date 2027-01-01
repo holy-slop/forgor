@@ -3,7 +3,7 @@ import { accessibilityLabel, buttonStyle, foregroundStyle, frame } from '@expo/u
 import { useState, type ReactNode } from 'react';
 
 import { Badge } from '../../ui/components/Badge';
-import { ContainerLocation } from '../../ui/details/LocationRow';
+import { ContainerLocation, LocationSection } from '../../ui/details/LocationRow';
 import { SettingsSheet } from '../../ui/details/SettingsSheet';
 import { DEFAULT_LIST_COLOR, rowChrome, rowHitShape } from '../../ui/theme';
 import { deleteLabel, deleteMessage, useHomeEditor, type HomeEditorProps } from './useHomeEditor';
@@ -30,12 +30,12 @@ export function ConfirmDelete({ kind, visible, setVisible, confirm, children }: 
 /**
  * The settings of a list, group, board or smart list (and the New … pages) on the shared
  * `SettingsSheet`: name and colour, the icon for lists and smart lists, a group's member lists,
- * a smart list's filters, a list's Location (while a lists backend is connected), and Delete List
- * or Delete Group as the destructive row.
+ * a smart list's filters, the Location of a list or a new board (while a backend that has the part is
+ * connected), and Delete List or Delete Group as the destructive row.
  */
 export function HomeEditor({ editor, lists, close, save, remove, blocked, waiting = false, error, smart }: HomeEditorProps) {
   const { kind, item } = editor;
-  const { noun, creating, initial, icon, color, listIds, submit, toggleMember } = useHomeEditor({ editor, smart, save, close });
+  const { noun, creating, initial, icon, color, listIds, submit, toggleMember, newLocation } = useHomeEditor({ editor, smart, save, close });
   const [confirm, setConfirm] = useState(false);
   return (
     <SettingsSheet title={creating ? 'New ' + noun : noun + ' Settings'} name={initial ?? ''} color={color} icon={icon}
@@ -63,6 +63,7 @@ export function HomeEditor({ editor, lists, close, save, remove, blocked, waitin
         </Section>
       ) : null}
       {kind === 'List' && item && !smart ? <ContainerLocation kind="list" id={item.id} name={item.name} /> : null}
+      {newLocation ? <LocationSection {...newLocation} /> : null}
       {remove && item && kind !== 'Board' ? (
         <Section>
           <ConfirmDelete kind={kind} visible={confirm} setVisible={setConfirm} confirm={remove}>

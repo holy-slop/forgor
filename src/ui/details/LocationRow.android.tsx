@@ -9,10 +9,11 @@ import { optionId, useContainerLocation, useLocationRow, type LocationRowProps }
  * Where a list or board lives, as a `PickerRow` (Location): On This Device or the connected backend. A
  * change applies at once (not on Done). Moving a synced one to the device asks first, because the
  * backend's copy goes for every device: "Move to This Device?".
+ * For a list or board being created (`isNew`) it only changes the page's draft.
  */
-export function LocationRow({ value, options, onChange, check, testID, name }: LocationRowProps) {
+export function LocationRow({ value, options, onChange, check, isNew, testID, name }: LocationRowProps) {
   const { asking, setAsking, onDevice, choose, confirm, label, title, question, refused } =
-    useLocationRow({ value, options, onChange, check, name });
+    useLocationRow({ value, options, onChange, check, isNew, name });
   return (
     <>
       <PickerRow label="Location" value={label} icon={onDevice ? 'iphone' : 'icloud.fill'}
@@ -28,6 +29,15 @@ export function LocationRow({ value, options, onChange, check, testID, name }: L
   );
 }
 
+/** The Location row in a settings page's own section. */
+export function LocationSection(props: Omit<LocationRowProps, 'testID'>) {
+  return (
+    <FormSection>
+      <LocationRow {...props} testID="location-row" />
+    </FormSection>
+  );
+}
+
 /**
  * The Location row of a list's or board's settings, in its own section, from the provided workspace: only
  * while a backend that has the part is connected (`Workspace.locations`). A list or board on its way to
@@ -36,9 +46,5 @@ export function LocationRow({ value, options, onChange, check, testID, name }: L
 export function ContainerLocation({ kind, id, name }: { kind: 'list' | 'board'; id: string; name: string }) {
   const location = useContainerLocation(kind, id);
   if (!location) return null;
-  return (
-    <FormSection>
-      <LocationRow {...location} name={name} testID="location-row" />
-    </FormSection>
-  );
+  return <LocationSection {...location} name={name} />;
 }

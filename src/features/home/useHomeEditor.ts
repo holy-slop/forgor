@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react';
 import type { TaskList } from '../../model';
 import { sameColor } from '../../model/color';
 import { DEFAULT_LIST_COLOR } from '../../ui/color';
+import { useNewLocation } from '../../ui/details/useLocation';
 import type { SettingsDraft } from '../../ui/details/useSettingsDraft';
 import type { Draft, Editor } from './useHome';
 
@@ -28,7 +29,7 @@ function unchanged(opened: NonNullable<Draft['initial']>, draft: Draft, members:
     && draft.listIds.length === members.length && draft.listIds.every(listId => members.includes(listId));
 }
 
-/** What a settings page of Home starts with, a group's member lists, and what Done writes. */
+/** What a settings page of Home starts with, a group's member lists, where a new list or board goes, and what Done writes. */
 export function useHomeEditor({ editor, smart, save, close }: Pick<HomeEditorProps, 'editor' | 'smart' | 'save' | 'close'>) {
   const { kind, item } = editor;
   const initial = smart ? smart.name : kind === 'List' ? item?.name : kind === 'Group' ? item?.name : item?.title;
@@ -40,12 +41,13 @@ export function useHomeEditor({ editor, smart, save, close }: Pick<HomeEditorPro
   const members = item && kind === 'Group' ? item.listIds : [];
   const noun = smart ? 'Smart List' : kind;
   const creating = !item && smart?.name === undefined;
+  const location = useNewLocation(item || smart || kind === 'Group' ? undefined : kind === 'List' ? 'list' : 'board');
   // What an existing list, group or board opened with, as the sheet shows it (a colourless list
   // shows the default colour). Smart lists save their filters on their own.
   const opened = item && !smart
     ? { name: (initial ?? '').trim(), color: color || DEFAULT_LIST_COLOR, icon: icon || '' } : undefined;
   function submit(draft: SettingsDraft) {
-    const next = { ...draft, color: draft.color || DEFAULT_LIST_COLOR, listIds };
+    const next = { ...draft, color: draft.color || DEFAULT_LIST_COLOR, listIds, ...(location.chosen === undefined ? {} : { location: location.chosen }) };
     if (!opened) return save(next);
     // Byte-for-byte rule: an untouched sheet writes nothing, a changed one only its changes.
     if (unchanged(opened, next, members)) close();
@@ -53,6 +55,9 @@ export function useHomeEditor({ editor, smart, save, close }: Pick<HomeEditorPro
   }
   return {
     noun, creating, initial, icon, color, listIds, submit,
+    /** New List and New Board: the Location row, while there is a choice. */
+    newLocation: location.row,
+    locationChanged: location.changed,
     toggleMember: (id: string) => setListIds(listIds.includes(id) ? listIds.filter(l => l !== id) : [...listIds, id]),
     membersChanged: listIds.length !== members.length || !listIds.every(id => members.includes(id)),
   };

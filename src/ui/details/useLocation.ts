@@ -13,6 +13,8 @@ export interface LocationRowProps {
   onChange(id: string | null, told?: string[]): void;
   /** Asked before the question of a move to the device: why it can't move, or what else goes. */
   check?(): Promise<MoveCheck>;
+  /** The list or board doesn't exist yet: nothing is moved, so choosing the device asks nothing. */
+  isNew?: boolean;
   testID: string;
   /** The list's or board's name, for the question. */
   name: string;
@@ -25,7 +27,7 @@ export const optionId = (id: string | null) => 'location-option-' + (id ?? 'devi
  * What the row shows, and the question before a move to the device. What `check` finds out comes
  * first: meanwhile the row says so, and what can't move is told instead of asked (`refused`).
  */
-export function useLocationRow({ value, options, onChange, check, name }: Omit<LocationRowProps, 'testID'>) {
+export function useLocationRow({ value, options, onChange, check, isNew, name }: Omit<LocationRowProps, 'testID'>) {
   const [asking, setAsking] = useState(false);
   const [checking, setChecking] = useState(false);
   const [found, setFound] = useState<MoveCheck>({});
@@ -35,7 +37,7 @@ export function useLocationRow({ value, options, onChange, check, name }: Omit<L
   const onDevice = !current || current.id === null;
   const choose = (id: string | null) => {
     if (id === value || working.current) return;
-    if (id === null) void ask();
+    if (id === null && !isNew) void ask();
     else onChange(id);
   };
   const ask = async () => {
@@ -66,12 +68,36 @@ export function useLocationRow({ value, options, onChange, check, name }: Omit<L
 
 const NO_STATUS = () => () => undefined;
 
-/** Where a list or board lives, and where else it can: undefined unless a backend that has the part is connected. */
-export function useContainerLocation(kind: 'list' | 'board', id: string) {
+/** The places for a list or board, as of the last connecting or disconnecting. */
+function useLocations(kind: 'list' | 'board') {
   const workspace = useContext(WorkspaceContext);
   // Connecting and disconnecting change the status: read the locations again then.
   useSyncExternalStore(workspace?.subscribeStatus ?? NO_STATUS, () => workspace?.status);
-  const options = workspace?.locations(kind) ?? [];
+  return { workspace, options: workspace?.locations(kind) ?? [] };
+}
+
+/**
+ * The Location of a list or board that is being created (`kind`; undefined: of none), part of its page's
+ * draft. Until one is chosen it is where `Workspace.newLocation` puts it, and a chosen one that is gone
+ * shows the device, where the new list or board then goes.
+ */
+export function useNewLocation(kind: 'list' | 'board' | undefined) {
+  const { workspace, options } = useLocations(kind ?? 'list');
+  const [chosen, setChosen] = useState<string | null>();
+  if (!workspace || !kind || options.length < 2) return { chosen, changed: false };
+  const value = workspace.newLocation(kind, chosen);
+  return {
+    /** For creating it: undefined until the user chose. */
+    chosen,
+    /** The row shows another place than it opened with. */
+    changed: value !== workspace.newLocation(kind),
+    row: { value, options, onChange: (to: string | null) => setChosen(to), isNew: true, name: '' },
+  };
+}
+
+/** Where a list or board lives, and where else it can: undefined unless a backend that has the part is connected. */
+export function useContainerLocation(kind: 'list' | 'board', id: string) {
+  const { workspace, options } = useLocations(kind);
   const value = useSyncExternalStore(workspace?.store.subscribe ?? NO_STATUS, () => {
     const row = workspace?.store.getState().tables[kind === 'list' ? 'lists' : 'boards'].get(id);
     // Moved back after its move's delete was sent (`relocating.back`): it shows the backend again.

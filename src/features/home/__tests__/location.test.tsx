@@ -9,9 +9,11 @@ import type { Workspace } from '../../../data/workspace';
 import { BoardSettings } from '../../deck/BoardSettings';
 import { LocationRow } from '../../../ui/details/LocationRow';
 import { withWorkspace } from '../../__tests__/helpers/withWorkspace';
+import { workspaceHome } from '../../__tests__/helpers/workspaceSource';
 import { HomeEditor } from '../Editor';
+import { useHome, type Editor, type HomeServices } from '../useHome';
 
-/** List Settings and Board Settings: the Location row, shown while a backend that has the part is connected. */
+/** List and Board Settings, New List and New Board: the Location row, shown while a backend that has the part is connected. */
 
 jest.mock('../../../../modules/native-drag');
 jest.mock('react-native', () => ({
@@ -207,4 +209,119 @@ test('a list that can’t move says why instead of asking', async () => {
   expect(alert().props.isPresented).toBe(false);
   expect(onChange).not.toHaveBeenCalled();
   await act(async () => root.unmount());
+});
+
+describe('a new list or board', () => {
+  const close = jest.fn();
+  /** The page over Home's own data, whose Done saves as Home's does. */
+  function Page({ services, editor }: { services: HomeServices; editor: Editor }) {
+    const { lists, save } = useHome(services, false);
+    return <HomeEditor editor={editor} lists={lists} blocked={false} error="" close={close} save={(draft) => void save(editor, draft)} />;
+  }
+  async function open(kind: 'List' | 'Board' | 'Group') {
+    close.mockClear();
+    const root = createRoot();
+    await act(async () => root.render(withWorkspace(workspace, <Page services={workspaceHome(workspace)} editor={{ kind }} />)));
+    const find = (id: string) => root.container.queryAll((i) => i.props.testID === id)[0]?.props;
+    const press = (id: string) => act(async () => find(id).onPress());
+    return {
+      root, find, press,
+      name: (text: string) => act(async () => find('settings-name').onTextChange(text)),
+      ticked: () => ['device', 'demo'].filter((id) => find('location-option-' + id)?.systemImage === 'checkmark'),
+      asks: () => root.container.queryAll((i) => i.type === 'Alert' && i.props.isPresented).length > 0,
+    };
+  }
+  const rowsOf = (kind: 'List' | 'Board') => [...workspace.store.getState().tables[kind === 'List' ? 'lists' : 'boards'].values()];
+  const named = (kind: 'List' | 'Board', name: string) => rowsOf(kind).filter(({ data }) => ('name' in data ? data.name : data.title) === name);
+
+  test.each(['List', 'Board'] as const)('goes to the account unless the device is chosen, without a question (%s)', async (kind) => {
+    await act(async () => workspace.connect(demo({ lists: true, boards: true })));
+    const check = jest.spyOn(workspace, 'checkMove');
+    const first = await open(kind);
+    expect(first.find('location-option-device').label).toBe('On This iPhone');
+    expect(first.ticked()).toEqual(['demo']);
+    await first.name('Synced');
+    await first.press('settings-save');
+    expect(named(kind, 'Synced')[0].sync?.backend).toBe('demo');
+    await act(async () => first.root.unmount());
+
+    // The choice before isn't remembered: the account is preselected again.
+    for (const name of ['Here', 'Here too']) {
+      const page = await open(kind);
+      expect(page.ticked()).toEqual(['demo']);
+      await page.name(name);
+      const before = rowsOf(kind).length;
+      await page.press('location-option-device');
+      expect(page.ticked()).toEqual(['device']);
+      expect(page.asks()).toBe(false);
+      expect(rowsOf(kind)).toHaveLength(before);
+      await page.press('settings-save');
+      expect(named(kind, name)).toHaveLength(1);
+      expect(named(kind, name)[0].sync).toBeUndefined();
+      await act(async () => page.root.unmount());
+    }
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  test('the choice can be changed back, and Cancel creates nothing', async () => {
+    await act(async () => workspace.connect(demo({ lists: true })));
+    const page = await open('List');
+    const before = rowsOf('List').length;
+    await page.name('Trip');
+    await page.press('location-option-device');
+    await page.press('location-option-demo');
+    expect(page.ticked()).toEqual(['demo']);
+    await page.press('location-option-device');
+    await page.press('settings-cancel');
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(rowsOf('List')).toHaveLength(before);
+    await act(async () => page.root.unmount());
+  });
+
+  test('there is no row without an account, on a server without the part, or for a group', async () => {
+    const list = await open('List');
+    const board = await open('Board');
+    const group = await open('Group');
+    expect([list, board, group].map((page) => page.find('location-row'))).toEqual([undefined, undefined, undefined]);
+    // Without Deck. The row comes while the page is open.
+    await act(async () => workspace.connect(demo({ lists: true })));
+    expect(list.ticked()).toEqual(['demo']);
+    expect(board.find('location-row')).toBeUndefined();
+    expect(group.find('location-row')).toBeUndefined();
+    await board.name('Plans');
+    await board.press('settings-save');
+    expect(named('Board', 'Plans')[0].sync).toBeUndefined();
+    for (const page of [list, board, group]) await act(async () => page.root.unmount());
+  });
+
+  test.each(['List', 'Board'] as const)('the account goes while the page is open: the name stays, and it is made on the device (%s)', async (kind) => {
+    await act(async () => workspace.connect(demo({ lists: true, boards: true })));
+    const page = await open(kind);
+    await page.name('Trip');
+    // Chosen, not only preselected.
+    await page.press('location-option-device');
+    await page.press('location-option-demo');
+    await act(async () => workspace.disconnect());
+    expect(page.find('location-row')).toBeUndefined();
+    // Another account: the chosen one is still gone, and the row says where it goes now.
+    await act(async () => workspace.connect({ ...demo({ lists: true, boards: true }), id: 'other', label: 'Other' }));
+    expect(page.find('location-option-device').systemImage).toBe('checkmark');
+    await page.press('settings-save');
+    expect(named(kind, 'Trip')).toHaveLength(1);
+    expect(named(kind, 'Trip')[0].sync).toBeUndefined();
+    await act(async () => page.root.unmount());
+  });
+
+  test('the device stays chosen when the account goes and comes back', async () => {
+    await act(async () => workspace.connect(demo({ lists: true })));
+    const page = await open('List');
+    await page.name('Trip');
+    await page.press('location-option-device');
+    await act(async () => workspace.disconnect());
+    await act(async () => workspace.connect(demo({ lists: true })));
+    expect(page.ticked()).toEqual(['device']);
+    await page.press('settings-save');
+    expect(named('List', 'Trip')[0].sync).toBeUndefined();
+    await act(async () => page.root.unmount());
+  });
 });

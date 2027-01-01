@@ -33,6 +33,8 @@ export interface Draft {
   listIds: string[];
   /** What the settings sheet opened with (an existing item): only differences are written. */
   initial?: { name: string; color: string; icon: string };
+  /** A new list or board: the Location chosen for it, null for the device. Absent: none was chosen. */
+  location?: string | null;
 }
 
 const READ_ONLY_MOVE = 'This move would change a read-only list.';
@@ -109,7 +111,7 @@ export function useHome(services: HomeServices, active: boolean) {
 
   /** Saves a settings sheet; resolves with the failure to show, if any. */
   async function save(editor: Editor, draft: Draft): Promise<string | undefined> {
-    const { name, icon, color, listIds, initial } = draft;
+    const { name, icon, color, listIds, initial, location } = draft;
     try {
       switch (editor.kind) {
         case 'Group': {
@@ -118,10 +120,10 @@ export function useHome(services: HomeServices, active: boolean) {
           break;
         }
         case 'List':
-          saveList(account, { name, icon, color, initial }, editor.item?.id);
+          saveList(account, { name, icon, color, initial, location }, editor.item?.id);
           break;
         case 'Board': {
-          if (!editor.item) boards.create({ title: name, color });
+          if (!editor.item) boards.create({ title: name, color, location });
           else {
             // Only what changed against what the sheet opened with (byte-for-byte rule).
             const patch = {

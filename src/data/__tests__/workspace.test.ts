@@ -583,6 +583,57 @@ describe('Workspace with a backend', () => {
     await workspace.disconnect();
   });
 
+  describe('a new list or board with a location', () => {
+    const create = (workspace: Workspace, kind: 'list' | 'board', location?: string | null) => {
+      const id = kind === 'list' ? workspace.createList({ name: 'Errands', color: '#FF2D55', location })
+        : workspace.createBoard({ title: 'Errands', color: 'ff2d55', location });
+      return workspace.store.getState().tables[kind === 'list' ? 'lists' : 'boards'].get(id)!;
+    };
+    const both = () => {
+      const todos = new MemoryTodoStore('memory://demo/work/');
+      const lists = new MemoryListCollections([], (url) => todos.addList(url), (url) => todos.removeList(url));
+      const deck = new MemoryDeckServer();
+      return { lists, deck, adapter: createDemoAdapter({ lists, todos, deck }) };
+    };
+
+    it.each(['list', 'board'] as const)('on the device it is a plain device %s, and nothing is sent', async (kind) => {
+      const { workspace } = await makeWorkspace();
+      const server = both();
+      await workspace.connect(server.adapter);
+      await workspace.sync();
+      const row = create(workspace, kind, null);
+      expect(row.sync).toBeUndefined();
+      expect(row.data).not.toHaveProperty('location');
+      await workspace.sync({ full: true });
+      expect(await server.lists.listTaskLists()).toEqual([]);
+      expect([...server.deck.calls].filter((call) => !call.startsWith('GET'))).toEqual([]);
+      await workspace.disconnect();
+    });
+
+    it.each(['list', 'board'] as const)('on the connected backend, chosen or not (%s)', async (kind) => {
+      const { workspace } = await makeWorkspace();
+      await workspace.connect(both().adapter);
+      expect(create(workspace, kind, 'demo').sync).toEqual({ backend: 'demo' });
+      expect(create(workspace, kind).sync).toEqual({ backend: 'demo' });
+      expect(workspace.newLocation(kind)).toBe('demo');
+      expect(workspace.newLocation(kind, null)).toBeNull();
+      await workspace.disconnect();
+    });
+
+    it.each(['list', 'board'] as const)('on the device when the chosen backend is gone, was replaced or lacks the part (%s)', async (kind) => {
+      const { workspace } = await makeWorkspace();
+      expect(create(workspace, kind, 'demo').sync).toBeUndefined();
+      const server = both();
+      await workspace.connect({ ...server.adapter, id: 'other' });
+      expect(create(workspace, kind, 'demo').sync).toBeUndefined();
+      expect(create(workspace, kind).sync).toEqual({ backend: 'other' });
+      await workspace.disconnect();
+      await workspace.connect({ ...server.adapter, [kind === 'list' ? 'lists' : 'boards']: undefined });
+      expect(create(workspace, kind, 'demo').sync).toBeUndefined();
+      await workspace.disconnect();
+    });
+  });
+
   it('notices reach the list session', async () => {
     const { workspace } = await makeWorkspace();
     const server = demo({ p: { SUMMARY: 'Parent', ...DONE } });

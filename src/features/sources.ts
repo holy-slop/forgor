@@ -48,8 +48,8 @@ export interface AccountSource {
   listSource(listId: string): ListSource;
   task(listId: string, uid: string): Task | undefined;
   moveTask(fromListId: string, uid: string, toListId: string): Promise<MoveOutcome>;
-  /** Creates a list (last in order); returns its id. */
-  createList(input: { name: string; color: string; icon?: string }): string;
+  /** Creates a list (last in order), at `location` if given (`Workspace.newLocation`); returns its id. */
+  createList(input: { name: string; color: string; icon?: string; location?: string | null }): string;
   /** Changes only the fields given. */
   updateList(listId: string, patch: Partial<Pick<TaskList, 'name' | 'color' | 'icon' | 'order'>>): void;
   /** Gives the lists these orders: 0, 1, 2, … in the order given. */
@@ -78,8 +78,8 @@ export interface BoardsSource {
   boards(): readonly Board[];
   /** The board's session (the same one for every caller). */
   session(boardId: string): BoardSession;
-  /** Creates a board (its user may manage and edit it); returns its id. */
-  create(input: { title: string; color: string }): string;
+  /** Creates a board (its user may manage and edit it), at `location` if given (`Workspace.newLocation`); returns its id. */
+  create(input: { title: string; color: string; location?: string | null }): string;
   /**
    * Deletes the board with its columns, cards, labels, comments and drafts, and forgets its view
    * preferences. A board the user may not manage stays (its session says it is read-only).

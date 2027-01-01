@@ -9,10 +9,11 @@ import { optionId, useContainerLocation, useLocationRow, type LocationRowProps }
  * Where a list or board lives, as a `PickerRow` (Location): On This iPhone or the connected
  * backend. A change applies at once (not on Done). Moving a synced one to the device asks first,
  * because the backend's copy goes for every device: "Move to This iPhone?".
+ * For a list or board being created (`isNew`) it only changes the page's draft.
  */
-export function LocationRow({ value, options, onChange, check, testID, name }: LocationRowProps) {
+export function LocationRow({ value, options, onChange, check, isNew, testID, name }: LocationRowProps) {
   const { asking, setAsking, onDevice, choose, confirm, label, title, question, refused } =
-    useLocationRow({ value, options, onChange, check, name });
+    useLocationRow({ value, options, onChange, check, isNew, name });
   return (
     <Alert title={title} isPresented={asking} onIsPresentedChange={setAsking}>
       <Alert.Trigger>
@@ -38,6 +39,15 @@ export function LocationRow({ value, options, onChange, check, testID, name }: L
   );
 }
 
+/** The Location row in a settings page's own section. */
+export function LocationSection(props: Omit<LocationRowProps, 'testID'>) {
+  return (
+    <Section>
+      <LocationRow {...props} testID="location-row" />
+    </Section>
+  );
+}
+
 /**
  * The Location row of a list's or board's settings, in its own section, from the provided
  * workspace: only while a backend that has the part is connected (`Workspace.locations`). A list
@@ -46,9 +56,5 @@ export function LocationRow({ value, options, onChange, check, testID, name }: L
 export function ContainerLocation({ kind, id, name }: { kind: 'list' | 'board'; id: string; name: string }) {
   const location = useContainerLocation(kind, id);
   if (!location) return null;
-  return (
-    <Section>
-      <LocationRow {...location} name={name} testID="location-row" />
-    </Section>
-  );
+  return <LocationSection {...location} name={name} />;
 }

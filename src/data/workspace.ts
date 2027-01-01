@@ -420,10 +420,10 @@ export class Workspace implements StorageIssues {
     return session?.isWatched && session.getSnapshot().gone ? session : undefined;
   }
 
-  /** On the connected backend when it has lists, else on the device. */
-  createList(input: { name: string; color: string; icon?: string }): string {
-    const backend = this.connection?.backend;
-    return this.store.transact((tx) => createList(tx, input, backend?.lists ? backend.id : undefined));
+  /** At `location` (`newLocation`): without one on the connected backend when it has lists, else on the device. */
+  createList({ location, ...input }: { name: string; color: string; icon?: string; location?: string | null }): string {
+    const backend = this.newLocation('list', location) ?? undefined;
+    return this.store.transact((tx) => createList(tx, input, backend));
   }
 
   updateList(id: string, patch: Partial<Pick<TaskList, 'name' | 'color' | 'icon' | 'order'>>): void {
@@ -516,10 +516,10 @@ export class Workspace implements StorageIssues {
     this.boards.delete(id);
   }
 
-  /** On the connected backend when it has boards, else on the device. */
-  createBoard(input: { title: string; color: string }): string {
-    const backend = this.connection?.backend;
-    return this.store.transact((tx) => createBoard(tx, input, backend?.boards ? backend.id : undefined));
+  /** At `location` (`newLocation`): without one on the connected backend when it has boards, else on the device. */
+  createBoard({ location, ...input }: { title: string; color: string; location?: string | null }): string {
+    const backend = this.newLocation('board', location) ?? undefined;
+    return this.store.transact((tx) => createBoard(tx, input, backend));
   }
 
   async deleteBoard(id: string): Promise<void> {
@@ -534,6 +534,17 @@ export class Workspace implements StorageIssues {
     const backend = this.connection?.backend;
     const has = kind === 'list' ? backend?.lists : backend?.boards;
     return backend && has ? [DEVICE, { id: backend.id, label: backend.label }] : [DEVICE];
+  }
+
+  /**
+   * Where a new list or board goes now: a backend's id, or null for the device. That is `chosen` while
+   * `locations(kind)` has it, and the device once it doesn't; with nothing chosen, the connected backend
+   * when it has that part.
+   */
+  newLocation(kind: 'list' | 'board', chosen?: string | null): string | null {
+    const locations = this.locations(kind);
+    const place = chosen === undefined ? locations.find((l) => l.id !== null) : locations.find((l) => l.id === chosen);
+    return place?.id ?? null;
   }
 
   /**
