@@ -247,15 +247,21 @@ describe('Backspace in an emptied reminder', () => {
     await act(async () => shown.root.unmount());
   });
 
-  test('a read-only list keeps it', async () => {
-    const shown = await setup('manual');
-    await empty(shown, 'b');
-    await act(async () => shown.fx.workspace.store.transact(tx =>
-      tx.put('lists', shown.fx.listId, { ...tx.get('lists', shown.fx.listId)!.data, readOnly: true })));
-    await act(async () => shown.field('b')?.onTextChange(''));
-    await act(async () => { jest.advanceTimersByTime(900); });
-    expect(ui(shown).tasks.b.title).toBe('Beta');
-    await act(async () => shown.root.unmount());
+  test('a list that becomes read-only keeps it, before or after the key', async () => {
+    for (const isAfter of [false, true]) {
+      const shown = await setup('manual');
+      await empty(shown, 'b');
+      // The key can come from a field that is about to go.
+      const { onTextChange } = shown.field('b');
+      if (isAfter) await backspace(shown, 'b');
+      await act(async () => shown.fx.workspace.store.transact(tx =>
+        tx.put('lists', shown.fx.listId, { ...tx.get('lists', shown.fx.listId)!.data, readOnly: true })));
+      if (!isAfter) await act(async () => { jest.advanceTimersByTime(300); onTextChange(''); });
+      await act(async () => { jest.advanceTimersByTime(900); });
+      expect(ui(shown).tasks.b?.title).toBe('Beta');
+      await act(async () => shown.root.unmount());
+      expect(ui(shown).tasks.b?.title).toBe('Beta');
+    }
   });
 });
 

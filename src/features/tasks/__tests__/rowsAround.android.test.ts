@@ -72,3 +72,14 @@ test('a blank new row that editing has left is as good as gone', () => {
   expect(above('typed', 'b')).toEqual(['a', 'n']);
   expect(above('', 'n')).toEqual(['a']);
 });
+
+test('it tells which reminders Backspace must not delete: those with subtasks, also hidden ones', () => {
+  const rows = rowsOf('p+ >s c- b');
+  const tasks = Object.fromEntries([...rows.map(r => r.task), { ...rows[0].task, uid: 'done', parentUid: 'c' }, { ...rows[1].task, parentUid: 'p' }]
+    .map(task => [task.uid, task]));
+  const around = (editingUid: string, draftUid?: string) => rowsAround(rows, { editingUid, draftUid, tasks }, 'subtasks');
+  expect(around('b').above.map(r => [r.uid, r.isKept])).toEqual([['p', true], ['s', false], ['c', true]]);
+  expect(around('c')).toMatchObject({ isKept: true, stored: 'C' });
+  expect(around('b')).toMatchObject({ isKept: false, stored: 'B' });
+  expect(around('b', 'b')).toMatchObject({ stored: '' });
+});
