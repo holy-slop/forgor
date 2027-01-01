@@ -36,6 +36,8 @@ Accepted for now. Those about typing need JavaScript to be busy at that moment.
 - Lines pasted at the very moment their list becomes read-only or is deleted are shown joined without a space ("onetwo"). Nothing is stored, and the text can be copied. With a space, letters typed fast across a refused Return would be parted. (`features/tasks/titleLines.ts`)
 - Swiping a sheet closed can skip the question about unsaved changes if the last letters haven't reached JavaScript. (`SheetView.kt`, `ui/details/sheetFields.ts`)
 - If two card titles were typed ahead into a column that a sync deletes, only the last is offered again. (`data/store/boardSession.ts` `recovered`)
+- While JavaScript is busy, a card held at the page edge asks for more turns than are shown, so the board can then go on two or more pages at once. The card still lands where the line is. Ask for the next turn only once JavaScript has answered. (`DragAreaView.kt`, `Carry.kt`)
+- Jump to a column and then the view switch, both before the next render, leave the stored column ahead of the page: back in Columns the first turn goes one page too far. The view switch should set it as well. A page scroll that ends without moving or failing has the same effect. (`features/deck/DeckBoardScreen.android.tsx`)
 - After leaving a long description, the field below shifts for a few frames. (`SteadyPlace.kt`)
 - A dragged column has square top corners in Board Settings. (`features/deck/BoardSettings.android.tsx`)
 - TalkBack doesn't say how deep a subtask is. (`features/tasks/TaskRow.android.tsx`)
