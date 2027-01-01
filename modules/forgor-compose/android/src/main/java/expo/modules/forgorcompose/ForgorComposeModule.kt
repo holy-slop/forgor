@@ -217,6 +217,10 @@ class ForgorComposeModule : Module() {
     }
     View(ReorderableRowView::class)
 
+    View(DragAreaView::class) {
+      Events("onGlobalEvent", "onDropRow", "onTurnPage", "onCancelDrag")
+    }
+
     View(SwipeRowView::class) {
       Events("onAction")
     }

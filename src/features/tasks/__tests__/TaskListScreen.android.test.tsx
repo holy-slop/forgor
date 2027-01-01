@@ -5,7 +5,8 @@ import { createRoot } from 'test-renderer';
 import type { TitleEvent } from '../../../../modules/forgor-compose';
 import { androidTree } from '../../../__tests__/helpers/androidTree';
 import type { SyncMeta } from '../../../data/store/types';
-import { applyFlatMove, type Task } from '../../../model';
+import type { Task } from '../../../model';
+import type { DragMove } from '../../../ui/dragMove';
 import { copyText } from '../../../platform/clipboard';
 import { editingActivity } from '../../../ui/editingActivity';
 import { NavigationContext } from '../../../ui/navigation';
@@ -61,8 +62,8 @@ const ui = () => fx.source.getSnapshot().ui;
 const tasks = () => ui().tasks;
 /** The reminders from top to bottom, subtasks indented, as `uid`. */
 const rows = () => list().data.flatMap((item: any) => item.uid ? ['>'.repeat(item.depth) + item.uid] : []);
-const at = (uid: string) => list().data.findIndex((item: any) => item.uid === uid);
-const drag = (uid: string, to: number) => act(async () => list().onMove(at(uid), to));
+const area = () => screen.all('DragArea')[0].props;
+const drop = (move: Omit<DragMove, 'collection'>, onMove = area().onMove) => act(async () => onMove({ collection: 'list', ...move }));
 const swipes = (uid: string) => screen.all('SwipeAction').filter(a => a.props.testID.endsWith('-' + uid))
   .map(({ props: { side, label } }) => `${side} ${label}`);
 
@@ -116,65 +117,94 @@ test('TalkBack reads no title twice', async () => {
 });
 
 describe('dragging', () => {
-  test('a drop stores what SwiftUI\'s would, before it returns', async () => {
+  test('the area knows every reminder and its level, and nothing about what is around them', async () => {
     await show();
-    const dispatch = jest.spyOn(fx.source, 'dispatch');
-    await act(async () => root.render(<TaskListScreen title="Test" source={fx.source} account={fx.account} meta={fx.meta} saveList={jest.fn()} />));
-    const before = tasks();
-    const shown = list().data.filter((item: any) => item.uid);
-    // "Pay rent" between "Plan trip" and its first subtask: it becomes the first one.
+    const { data, dropPlaceOf, onMove } = list();
+    expect(data.map(dropPlaceOf)).toEqual([undefined, ...[0, 1, 1, 0, 0].map(depth => ({ collection: 'list', depth })), undefined]);
+    expect(onMove).toBeUndefined();
+    expect(area()).toMatchObject({ enabled: true, indent: 30, inset: 16 });
+  });
+
+  test('a task becomes the first subtask of another, before the drop returns', async () => {
+    await show();
     await act(async () => {
-      list().onMove(at('rent'), at('hotel'));
+      area().onMove({ id: 'rent', collection: 'list', parent: 'trip', before: 'hotel' });
       expect(tasks().rent.parentUid).toBe('trip');
     });
-    expect(dispatch).toHaveBeenCalledWith({ type: 'setTasks', tasks: applyFlatMove(before, shown, 3, 1, 'reparent') });
     expect(rows()).toEqual(['trip', '>rent', '>hotel', '>train', 'milk']);
   });
 
-  test('a parent takes its subtasks along', async () => {
+  test('a subtask comes out where it is', async () => {
     await show();
-    await drag('trip', at('milk') + 1);
+    await drop({ id: 'train', before: 'rent' });
+    expect(rows()).toEqual(['trip', '>hotel', 'train', 'rent', 'milk']);
+  });
+
+  test('a parent takes its subtasks along, also a level down', async () => {
+    await show();
+    await drop({ id: 'trip' });
     expect(rows()).toEqual(['rent', 'milk', 'trip', '>hotel', '>train']);
+    await drop({ id: 'trip', parent: 'rent', before: 'milk' });
+    expect(rows()).toEqual(['rent', '>trip', '>>hotel', '>>train', 'milk']);
   });
 
-  test('into its own subtasks it stays where it was', async () => {
+  test('a collapsed new parent expands', async () => {
     await show();
-    await drag('trip', at('train'));
-    expect(rows()).toEqual(['trip', '>hotel', '>train', 'rent', 'milk']);
+    await act(async () => { fx.source.dispatch({ type: 'toggleCollapsed', uid: 'trip' }); });
+    expect(rows()).toEqual(['trip', 'rent', 'milk']);
+    await drop({ id: 'milk', parent: 'trip', before: 'rent' });
+    expect(rows()).toEqual(['trip', '>hotel', '>train', '>milk', 'rent']);
   });
 
-  test('the heading never moves, and nothing goes above it', async () => {
+  test('a drop in place, or whose target a sync removed, writes nothing', async () => {
     await show();
-    const { data, sectionOf } = list();
-    expect(data.map(sectionOf)).toEqual([undefined, 'tasks', 'tasks', 'tasks', 'tasks', 'tasks', undefined]);
+    const { onMove } = area();
+    const dispatch = jest.spyOn(fx.source, 'dispatch');
+    await drop({ id: 'rent', before: 'milk' });
+    await act(async () => fx.workspace.store.transact(tx =>
+      tx.remove('tasks', fx.workspace.store.getState().index.taskIdByUid.get(fx.listId)!.get('milk')!)));
+    await drop({ id: 'trip', before: 'milk' }, onMove);
+    await drop({ id: 'trip', before: 'milk' });
+    await drop({ id: 'rent', parent: 'milk' });
+    await drop({ id: 'milk' });
+    expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'setTasks' }));
+    expect(rows()).toEqual(['trip', '>hotel', '>train', 'rent']);
   });
 
-  test('is off while searching', async () => {
+  test('is off while searching, also before anything is typed', async () => {
     await show();
-    expect(list().onMove).toBeDefined();
     await screen.press('list-search');
-    expect(list().onMove).toBeDefined();
+    expect(area().enabled).toBe(false);
     await screen.type('list-search-field', 'rent');
     expect(rows()).toEqual(['rent']);
-    expect(list().onMove).toBeUndefined();
+    expect(area().enabled).toBe(false);
+  });
+
+  test('is off while a title is edited', async () => {
+    await show();
+    await edit('rent');
+    expect(area().enabled).toBe(false);
   });
 
   test.each(['due', 'created', 'title'])('is off when sorted by %s', async sort => {
     await show();
-    await screen.press('more-menu');
-    await screen.press('sort-by');
-    await screen.press('sort-' + sort);
-    expect(list().onMove).toBeUndefined();
+    await sortBy(sort);
+    expect(area().enabled).toBe(false);
   });
 
-  test('is off in a read-only list and while selecting', async () => {
+  test('is off in a read-only list, while selecting and under a sheet', async () => {
     await show(TASKS, { readOnly: true });
-    expect(list().onMove).toBeUndefined();
+    expect(area().enabled).toBe(false);
     await act(async () => root.unmount());
     await show();
     await screen.press('more-menu');
     await screen.press('select-reminders');
-    expect(list().onMove).toBeUndefined();
+    expect(area().enabled).toBe(false);
+    await act(async () => root.unmount());
+    await show();
+    await screen.press('more-menu');
+    await screen.press('list-settings');
+    expect(area().enabled).toBe(false);
   });
 });
 

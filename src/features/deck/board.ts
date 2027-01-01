@@ -1,10 +1,10 @@
-import type { DragMove } from '../../../modules/native-drag';
 import { normalizeColor } from '../../data/deck/dates';
 import type { BoardPrefs, LocalMeta } from '../../data/local';
 import type { BoardSession, ColumnView } from '../../data/store/boardSession';
 import { dueDate, isAllDay, isOverdue } from '../../model/due';
 import { foldText, localDayOf, type Card, type Column, type Label } from '../../model';
 import { formatDay, formatTime } from '../../ui/dateFormat';
+import type { DragMove } from '../../ui/dragMove';
 
 /** Whether some column marks its cards done automatically (then the card sheet needs no Done button). */
 export function hasDoneColumn(columns: readonly Pick<Column, 'isDoneColumn'>[]): boolean {

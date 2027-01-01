@@ -18,6 +18,12 @@ export interface ReorderableListProps<T> {
   sectionOf?(item: T): string | undefined;
   isDraggable?(item: T): boolean;
   /**
+   * In a `DragArea`, which then does the dragging instead of `onMove`: the collection a row is in and how deep it is
+   * nested. A `zone` stands for its whole collection and can't be dragged: the `title` above it, or the `placeholder`
+   * it shows while it is empty. `undefined`: the row takes no part.
+   */
+  dropPlaceOf?(item: T): { collection: string; depth?: number; zone?: 'title' | 'placeholder' } | undefined;
+  /**
    * Flat indexes into `data` as last rendered, so take the rows from there and not from newer state;
    * `to` is the gap before removal, as in SwiftUI. Absent: no dragging.
    * Update `data` before returning: otherwise the move counts as refused and the row snaps back.
@@ -65,6 +71,10 @@ interface NativeListProps {
   /** One per row; null: the row never moves. */
   sections: (string | null)[];
   draggable: boolean[];
+  /** One per row in a `DragArea`, otherwise empty. */
+  collections: (string | null)[];
+  depths: number[];
+  zones: (string | null)[];
   /** The id of the last move that was answered: until then the native view shows the dropped order. */
   revision: number;
   /** Rows that stay composed when they scroll out of view. */
@@ -117,7 +127,7 @@ const sameKeys = (a: readonly string[], b: readonly string[]) =>
  * visible ones are mounted; the others keep their last height. Must be inside a Compose `Host`.
  */
 export function ReorderableList<T>({
-  data, keyExtractor, renderItem, sectionOf, isDraggable, onMove, keepMounted = [], editing, estimatedItemSize,
+  data, keyExtractor, renderItem, sectionOf, isDraggable, dropPlaceOf, onMove, keepMounted = [], editing, estimatedItemSize,
   onFirstRowVisibleChange, onUserScroll, contentPadding, modifiers, ref,
 }: ReorderableListProps<T>) {
   const native = useRef<ReorderableListHandle>(null);
@@ -141,6 +151,8 @@ export function ReorderableList<T>({
   const canMove = data.map((item, index) =>
     onMove !== undefined && sections[index] !== null && (isDraggable?.(item) ?? true));
 
+  const places = dropPlaceOf ? data.map(dropPlaceOf) : [];
+
   const always = new Set(keepMounted);
   if (dragged) always.add(dragged);
   if (editing !== undefined) always.add(editing);
@@ -163,6 +175,9 @@ export function ReorderableList<T>({
       itemKeys={keys}
       sections={sections}
       draggable={canMove}
+      collections={places.map(place => place?.collection ?? null)}
+      depths={places.map(place => place?.depth ?? 0)}
+      zones={places.map(place => place?.zone ?? null)}
       revision={revision}
       keepMounted={keepMounted}
       editing={editing !== undefined && keys.includes(editing) ? editing : null}

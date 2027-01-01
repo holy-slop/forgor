@@ -287,3 +287,15 @@ test('the handle scrolls to a key, and the first row reports its visibility', as
   await list.fire('onFirstRowVisibleChange', { visible: false });
   expect(onFirstRowVisibleChange.mock.calls).toEqual([[false]]);
 });
+
+test('in a drag area the native view learns where each row is', async () => {
+  const places = [{ collection: 'a', zone: 'title' }, { collection: 'a', depth: 2 }, { collection: 'a' }, undefined, { collection: 'b', zone: 'placeholder' }] as const;
+  const data = items(5);
+  const list = await render({ data, sectionOf: undefined, dropPlaceOf: item => places[data.indexOf(item)] });
+  expect(list.native()).toMatchObject({
+    collections: ['a', 'a', 'a', null, 'b'], depths: [0, 2, 0, 0, 0], zones: ['title', null, null, null, 'placeholder'],
+    draggable: [false, false, false, false, false],
+  });
+  await list.update({ dropPlaceOf: undefined });
+  expect(list.native()).toMatchObject({ collections: [], depths: [], zones: [] });
+});

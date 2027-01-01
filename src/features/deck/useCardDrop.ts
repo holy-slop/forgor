@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 
-import type { DragMove } from '../../../modules/native-drag';
 import type { BoardPrefs } from '../../data/local';
 import type { BoardSession } from '../../data/store/boardSession';
+import type { DragMove } from '../../ui/dragMove';
 import { cardDrop } from './board';
 
 /** How long after a drop its page surely stopped turning. Selecting it earlier makes it jump. */

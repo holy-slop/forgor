@@ -1,5 +1,5 @@
-import type { DragMove } from '../../../../modules/native-drag';
 import { moveTask, type VisibleRow } from '../../../model';
+import type { DragMove } from '../../../ui/dragMove';
 import type { ListSource } from '../../sources';
 
 /** Applies a drop (or Move Up, Move Down) on the list's `rows` as drawn. A collapsed new parent expands, as with Indent. */

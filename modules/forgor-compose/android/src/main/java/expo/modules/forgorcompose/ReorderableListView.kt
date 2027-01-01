@@ -53,6 +53,7 @@ import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LocalPinnableContainer
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
@@ -92,11 +93,11 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** How close to the list's ends a drag scrolls it, and how fast at most, per second. */
-private val SCROLL_EDGE = 72.dp
-private val SCROLL_SPEED = 900.dp
+internal val SCROLL_EDGE = 72.dp
+internal val SCROLL_SPEED = 900.dp
 
-private val LIFTED_CORNER = 12.dp
-private val LIFTED_ELEVATION = 6.dp
+internal val LIFTED_CORNER = 12.dp
+internal val LIFTED_ELEVATION = 6.dp
 
 /** Longer than a Back gesture usually takes. */
 private const val BACK_MILLIS = 600L
@@ -121,6 +122,10 @@ data class ReorderableListProps(
   val itemKeys: MutableState<List<String>> = mutableStateOf(emptyList()),
   val sections: MutableState<List<String?>> = mutableStateOf(emptyList()),
   val draggable: MutableState<List<Boolean>> = mutableStateOf(emptyList()),
+  /** In a [DragAreaView]: of each row the collection it is in, or null; how deep it is nested; and whether it only stands for the collection, as its `title` or `placeholder`. */
+  val collections: MutableState<List<String?>> = mutableStateOf(emptyList()),
+  val depths: MutableState<List<Int>> = mutableStateOf(emptyList()),
+  val zones: MutableState<List<String?>> = mutableStateOf(emptyList()),
   val revision: MutableState<Int> = mutableStateOf(0),
   val keepMounted: MutableState<List<String>> = mutableStateOf(emptyList()),
   /** The row being edited. It keeps its composition, and with it the focus and the keyboard, when this names another row. */
@@ -175,7 +180,7 @@ private fun SemanticsPropertyReceiver.reportScrolls(onScroll: () -> Unit) {
   }
 }
 
-/** Fades a removed row out, but not one that shows on as the edited row. Asked when the row goes, not when it was composed. */
+/** Fades a removed row out, but not one that shows on as the edited row or is on its way to another list. Asked when the row goes, not when it was composed. */
 private class UnlessSwapped(private val isSwapped: () -> Boolean) : FiniteAnimationSpec<Float> {
   override fun <V : AnimationVector> vectorize(converter: TwoWayConverter<Float, V>): VectorizedFiniteAnimationSpec<V> =
     (if (isSwapped()) snap() else tween<Float>(MOVE_MILLIS)).vectorize(converter)
@@ -189,6 +194,8 @@ private class UnlessSwapped(private val isSwapped: () -> Boolean) : FiniteAnimat
  * During a drag the list itself keeps its order. The dragged row follows the finger and the others
  * make room, both by drawing them elsewhere. After the drop this lasts until JavaScript has answered
  * that move: with another order, or without one, which sends the row back. [Reorder] holds these rules.
+ *
+ * In a [DragAreaView] that does the dragging, and the list only says where its rows are ([DropList]).
  */
 @SuppressLint("ViewConstructor")
 class ReorderableListView(context: Context, appContext: AppContext) :
@@ -224,6 +231,47 @@ class ReorderableListView(context: Context, appContext: AppContext) :
   private val reorder = Reorder(rows)
   private val motions = HashMap<String, RowMotion>()
 
+  private var area by mutableStateOf<DragArea?>(null)
+
+  /** The rows of each collection, for a [DragArea]. */
+  private val outlines by derivedStateOf {
+    val collections = props.collections.value
+    val keys = props.itemKeys.value
+    val zones = props.zones.value
+    collections.indices.filter { collections[it] != null }.groupBy { collections[it]!! }.mapValues { (_, all) ->
+      val rows = all.filter { zones.getOrNull(it) == null && it < keys.size }
+      Outline(rows.map(keys::get), rows.map { props.depths.value.getOrElse(it) { 0 } })
+    }
+  }
+
+  private val inArea = object : DropList {
+    override var coordinates: LayoutCoordinates? = null
+    override val outlines get() = this@ReorderableListView.outlines
+    override val isSwiped get() = openSwipe.isOpen
+    override val viewport: ClosedFloatingPointRange<Float>
+      get() = listState.layoutInfo.run { beforeContentPadding.toFloat()..(viewportSize.height - afterContentPadding).toFloat() }
+
+    override fun rows(): List<DropRow> {
+      val info = listState.layoutInfo
+      return info.visibleItemsInfo.mapNotNull { item ->
+        // By its key: the list may still be laid out as it was before the newest props.
+        val key = item.key as? String
+        val row = rows.table.indexes[key] ?: return@mapNotNull null
+        val collection = props.collections.value.getOrNull(row) ?: return@mapNotNull null
+        val zone = props.zones.value.getOrNull(row)
+        val top = (item.offset + info.beforeContentPadding).toFloat()
+        if (top + item.size <= 0 || top >= info.viewportSize.height) return@mapNotNull null
+        DropRow(key.takeIf { zone == null }, collection, top, top + item.size, isPlaceholder = zone == "placeholder")
+      }
+    }
+
+    override fun topOf(id: String): Float? = rows.table.run { indexes[id]?.let { onScreen(tops[it], this) } }
+    override fun heightOf(ids: Collection<String>) = ids.sumOf(rows::heightOf).toFloat()
+    override fun scroll(by: Float) = listState.dispatchRawDelta(by) != 0f
+  }
+
+  private val setPlace: (LayoutCoordinates?) -> Unit = { inArea.coordinates = it }
+
   /** While a drop is confirmed the rows are already where they belong, so the list must not animate them there. */
   private var confirming by mutableStateOf(false)
 
@@ -233,7 +281,6 @@ class ReorderableListView(context: Context, appContext: AppContext) :
 
   /** The rows that have just become the edited row or stopped being it. They are new to the lazy column, but not to the user. */
   private var swapped by mutableStateOf(emptySet<String>())
-  private val fadeOut = UnlessSwapped { swapped.isNotEmpty() }
 
   override fun onComposableChildrenChanged() {
     super.onComposableChildrenChanged()
@@ -379,6 +426,9 @@ class ReorderableListView(context: Context, appContext: AppContext) :
       if (ended != null) sendBack(ended, change.before)
       if (change.reordered) {
         makeRoom()
+        // Nor should it follow a row that was dropped somewhere else.
+        val first = change.before.keys.getOrNull(listState.firstVisibleItemIndex)
+        if (first != null && area?.run { isLifted(first) && lift?.isHeld == false } == true) scrollTo(scrolled(change.before), rows.table)
         // The list follows its first visible row, which would hide a row added above it.
         if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) {
           listState.requestScrollToItem(0)
@@ -486,6 +536,13 @@ class ReorderableListView(context: Context, appContext: AppContext) :
       }
     }
 
+    val area = LocalDragArea.current
+    DisposableEffect(area) {
+      this@ReorderableListView.area = area
+      val leave = area?.add(inArea)
+      onDispose { leave?.invoke() }
+    }
+
     val view = LocalView.current
     val haptics = LocalHapticFeedback.current
     val focus = remember { FocusInList() }
@@ -506,6 +563,7 @@ class ReorderableListView(context: Context, appContext: AppContext) :
           }
           .semantics { reportScrolls { onUserScroll(Unit) } }
           .onPlaced { focus.list = it }
+          .whilePlaced(setPlace)
           .onFocusChanged { focus.inside = it.hasFocus }
           .pointerInput(Unit) { detectGestures(view, focus, haptics) }
       ) {
@@ -538,7 +596,10 @@ class ReorderableListView(context: Context, appContext: AppContext) :
       }
     }.value
 
-    val isDragged = reorder.drag?.key == key
+    val area = LocalDragArea.current
+    val picture = LocalCarriedRow.current
+    val isLifted = remember(area, key) { derivedStateOf { area?.isLifted(key) == true } }.value
+    val isDragged = reorder.drag?.key == key || isLifted
     // A row that is being edited or dragged stays composed when it scrolls out of view.
     if (isEdited || key in props.keepMounted.value || isDragged) {
       val container = LocalPinnableContainer.current
@@ -557,10 +618,11 @@ class ReorderableListView(context: Context, appContext: AppContext) :
     // farther from its place for a new one and start its fade again on every scroll, which hides the row.
     val isSwapped = remember(key) { derivedStateOf { key in swapped } }.value
     val fadeIn = if (isDragged || confirming || isSwapped) null else tween<Float>(MOVE_MILLIS)
+    val fadeOut = remember(area, key) { UnlessSwapped { swapped.isNotEmpty() || area?.isLifted(key) == true } }
 
     Box(
       modifier = Modifier
-        .animateItem(fadeIn, if (confirming || isSwapped) null else move, fadeOut)
+        .animateItem(fadeIn, if (confirming || isSwapped || isLifted) null else move, fadeOut)
         .zIndex(if (motion.raised) 1f else 0f)
         .onPlaced { motion.placed = it.positionInParent().y }
         .graphicsLayer {
@@ -572,6 +634,7 @@ class ReorderableListView(context: Context, appContext: AppContext) :
         .drawBehind {
           if (lift > 0f) drawRoundRect(lifted, alpha = (2 * lift).coerceAtMost(1f), cornerRadius = CornerRadius(LIFTED_CORNER.toPx()))
         }
+        .then(if (area != null && picture != null) Modifier.carried(area, picture, key) else Modifier)
         .semantics { if (actions.isNotEmpty()) customActions = actions }
         .onFocusChanged { if (it.hasFocus) openSwipe.close() }
         .fillMaxWidth()
@@ -591,6 +654,14 @@ class ReorderableListView(context: Context, appContext: AppContext) :
 
   /** What dragging does, for TalkBack. */
   private fun moveActions(key: String, row: Int): List<CustomAccessibilityAction> {
+    area?.takeIf { it.isEnabled }?.let { area ->
+      val collection = props.collections.value.getOrNull(row)
+      fun action(label: String, direction: Int): CustomAccessibilityAction? {
+        if (outlines[collection]?.step(key, direction) == null) return null
+        return CustomAccessibilityAction(label) { area.move(key, direction) }
+      }
+      return listOfNotNull(action("Move Up", -1), action("Move Down", 1))
+    }
     val section = sectionAround(props.sections.value, row)
     if (section == null || props.draggable.value.getOrNull(row) != true) return emptyList()
     fun action(label: String, to: Int) = CustomAccessibilityAction(label) {
@@ -612,7 +683,7 @@ class ReorderableListView(context: Context, appContext: AppContext) :
       // again even when their indexes are the same.
       snapshotFlow {
         val visible = listState.layoutInfo.visibleItemsInfo
-        if (visible.isEmpty()) null else keysVersion.intValue to WindowChangeEvent(visible.first().index, visible.last().index, reorder.drag?.key)
+        if (visible.isEmpty()) null else keysVersion.intValue to WindowChangeEvent(visible.first().index, visible.last().index, reorder.drag?.key ?: area?.lift?.id)
       }.filterNotNull().collect { (_, event) -> onWindowChange(event) }
     }
     LaunchedEffect(Unit) {
@@ -627,7 +698,7 @@ class ReorderableListView(context: Context, appContext: AppContext) :
       listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) onUserScroll(Unit) }
     }
     LaunchedEffect(Unit) {
-      snapshotFlow { listState.isScrollInProgress || reorder.drag != null }.collect { if (it) openSwipe.close() }
+      snapshotFlow { listState.isScrollInProgress || reorder.drag != null || area?.lift != null }.collect { if (it) openSwipe.close() }
     }
   }
 

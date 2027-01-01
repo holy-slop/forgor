@@ -103,7 +103,7 @@ bash -c 'source scripts/android/env.sh; cd android; ./gradlew :forgor-compose:li
 - **Fast typing.** Find the keys of Gboard on a screenshot and write all taps (`input tap x y`) into one script that runs on the device (`$ADB shell sh /data/local/tmp/keys.sh`), without pauses. That gives about 40 to 60 ms a key; taps sent one by one from the computer are far slower. Take the coordinates again after a change of font size.
 - **Wait for the keyboard** to be on the screen: `$ADB shell dumpsys window InputMethod` says `isOnScreen=true`. Right after a cold start the keyboard loses letters in every app, so throw the first run away.
 - **What to type.** Eight rows with Return between them; two-letter words, each with Return; Return, then Backspace on the empty row, then letters. Five runs each, and again with JavaScript held up for 400 ms to 1.5 s (a busy loop in a test build). Compare what is stored after leaving the list, not what the field shows.
-- **Dragging.** `$ADB shell` with `input motionevent DOWN x y; sleep 0.8; input motionevent MOVE x y2` in about 14 steps, then `input motionevent UP x y2`, in one command.
+- **Dragging.** `$ADB shell` with `input motionevent DOWN x y; sleep 0.8; input motionevent MOVE x y2` in about 14 steps, then `input motionevent UP x y2`, in one command. Change `x` too for another level, or hold it at the edge of the screen for another page. For a second finger, `adb root` and `sendevent` on the touch screen that `getevent -lp` names.
 - **Ending the app from Recents.** `input keyevent APP_SWITCH`, then swipe the card up. What was typed must be there at the next start.
 - **Titles in a dump.** A shown title has no text of its own in `uiautomator dump`; look for the content description "Edit <title>".
 

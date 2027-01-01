@@ -3,6 +3,7 @@ import { useWindowDimensions } from 'react-native';
 
 import { checkColors } from '../../../src/__tests__/helpers/nativeColors';
 import type { AddEvent, AddFieldHandle, AddFieldProps } from '../src/AddField';
+import type { DragAreaProps } from '../src/DragArea';
 import type { RefreshBoxProps } from '../src/RefreshBox';
 import type { ReorderableListProps } from '../src/ReorderableList';
 import type { SheetProps } from '../src/Sheet';
@@ -18,6 +19,7 @@ import type { SwipeAction, SwipeRowProps } from '../src/SwipeRow';
  *   The row named by `editing` keeps its elements when that names another row, as in the real one.
  * - `TitleField` is an element with its props and, as `handle`, `jest.fn`s for what its `ref` offers.
  * - `AddField` is an element with its props and, as `native`, an `AddKeyboard`: what its user does.
+ * - `DragArea` is an element with its props: call `onMove({ id, collection, … })` for a drop.
  * - `SwipeRow` shows its content and, unless disabled, a `SwipeAction` element per action with the
  *   action's own fields (`testID`, `onPress`, …) and its `side`.
  * - `Sheet` shows its content while presented, inside a `Sheet` element whose `leave('swipe' | 'back' |
@@ -163,6 +165,10 @@ export function Sheet({ isPresented, onClose, onDismiss, containerColor, childre
 export function ColorField(props: { color: string; onChange(color: string): void }) {
   checkColors('ColorField', props);
   return createElement('ColorField', props);
+}
+
+export function DragArea(props: DragAreaProps) {
+  return createElement('DragArea', props);
 }
 
 export function RefreshBox(props: RefreshBoxProps) {

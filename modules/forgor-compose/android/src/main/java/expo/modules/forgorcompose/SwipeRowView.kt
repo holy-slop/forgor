@@ -523,7 +523,7 @@ class SwipeRowView(context: Context, appContext: AppContext) :
  * `BackHandler` first. It comes that way on Android 16 too, because app.json turns predictive back off.
  */
 @Composable
-private fun BackKey(onBack: () -> Unit) {
+internal fun BackKey(onBack: () -> Unit) {
   val view = LocalView.current
   DisposableEffect(view, onBack) {
     val listener = ViewCompat.OnUnhandledKeyEventListenerCompat { _, event ->

@@ -4,13 +4,9 @@ import {
 import { requireNativeView } from 'expo';
 import { useState, type ComponentType, type ReactElement, type ReactNode, type Ref } from 'react';
 
-/** A drop, or Move Up / Move Down. `before` is absent at the end, `parent` at the top level. */
-export interface DragMove {
-  id: string;
-  collection: string;
-  before?: string;
-  parent?: string;
-}
+import type { DragMove } from '../../src/ui/dragMove';
+
+export type { DragMove };
 
 /** On the list or stack around every `DragRows`. With `nesting`, dragging sideways changes a row's level. */
 export function dragContainer({ onMove, nesting = false, enabled = true }: {
