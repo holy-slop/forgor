@@ -55,9 +55,9 @@ const NEXTCLOUD = 'nextcloud';
  *   device items stay on the device. Lists and boards kept at an earlier sign-out from the same
  *   account re-link (#54). A fresh demo server starts with its conflicts (`seedDemo`).
  * - `signOut` (disconnecting the demo too) stops syncing, then removes the account's lists and
- *   boards from the device or keeps them as device items (`formerRemote`), then revokes the app
- *   password and forgets the stored account (the demo: clears its records). The sheet asks first
- *   (`pending` says what would go).
+ *   boards from the device or keeps them as device items (`formerRemote`), then forgets the stored
+ *   account and only then revokes its app password (the demo: clears its records). The sheet asks
+ *   first (`pending` says what would go).
  * - `renew` is Sign In Again after the server refused the sign-in (sync pauses meanwhile; editing
  *   never does): the same account only.
  *
