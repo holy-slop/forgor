@@ -324,6 +324,23 @@ describe('the settings sheet', () => {
     expect(mockHome.save).toHaveBeenLastCalledWith({ kind: 'Board' }, expect.objectContaining({ color: '#12AB9F' }));
   });
 
+  test('after a save that failed Done saves again, and only once while it runs', async () => {
+    await show();
+    await screen.press('home-menu');
+    await screen.press('new-list');
+    await screen.type('settings-name', 'Garden');
+    mockHome.save.mockResolvedValueOnce('No room');
+    await screen.press('settings-save');
+    expect(screen.texts()).toContain('No room');
+    let finish: (failure?: string) => void = () => {};
+    mockHome.save.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await screen.press('settings-save');
+    await screen.press('settings-save');
+    expect(mockHome.save).toHaveBeenCalledTimes(2);
+    await act(async () => finish());
+    expect(screen.has('settings-name')).toBe(false);
+  });
+
   test('a save that fails keeps the sheet and says why', async () => {
     await show();
     mockHome.save.mockResolvedValueOnce('No room');

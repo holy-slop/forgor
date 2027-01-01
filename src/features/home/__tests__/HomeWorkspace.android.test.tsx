@@ -76,6 +76,21 @@ test('without lists and boards it says how to make them, until there are some', 
   expect(screen.texts()).toEqual(expect.arrayContaining(['Garden', 'No boards']));
 });
 
+test.each(['list', 'board', 'group'] as const)('two taps on Done make one %s', async (kind) => {
+  await show({});
+  await screen.press('home-menu');
+  await screen.press('new-' + kind);
+  await screen.type('settings-name', 'Garden');
+  const done = screen.get('settings-save').props.onButtonPressed;
+  // Both before anything is drawn again, and one while the sheet closes.
+  await act(async () => { done({ nativeEvent: {} }); done({ nativeEvent: {} }); });
+  await act(async () => done({ nativeEvent: {} }));
+  const { lists, boards } = workspace.store.getState().tables;
+  const made = { list: lists.size, board: boards.size, group: (await workspace.meta.getGroups()).length };
+  expect(made).toEqual({ list: 0, board: 0, group: 0, [kind]: 1 });
+  expect(screen.has('settings-name')).toBe(false);
+});
+
 describe('the Location of a new list or board', () => {
   function adapter(parts: { deck?: boolean } = {}) {
     const todos = new MemoryTodoStore('memory://demo/work/');

@@ -45,6 +45,8 @@ export function useHomeScreen({ services, active, nextcloud, log }: Pick<HomeScr
   const [editor, showEditor] = useState<Editor>();
   /** The open settings page as of the last event: what a save or delete that ends later may close. */
   const opened = useRef<Editor>(undefined);
+  /** The settings page whose save runs: a second tap on Done must not make a second list, board or group. */
+  const saving = useRef<Editor>(undefined);
   const setEditor = (target: Editor | undefined) => {
     opened.current = target;
     showEditor(target);
@@ -125,7 +127,15 @@ export function useHomeScreen({ services, active, nextcloud, log }: Pick<HomeScr
     sheetShown: !!editor || creating || !!boardSettings || !!tagSettings || accountSheet,
     closeSheets() { closeEditor(); setCreating(false); setBoardSettings(undefined); setTagSettings(undefined); setAccountSheet(false); },
     confirmDeletion() { if (deletion) deleteItem(deletion, setNotice); setDeletion(undefined); },
-    saveEditor(draft: Draft) { if (editor) void save(editor, draft).then((failure) => finish(editor, failure)); },
+    saveEditor(draft: Draft) {
+      // `editor` is as old as what is drawn: the page may have saved and closed since.
+      if (!editor || opened.current !== editor || saving.current === editor) return;
+      saving.current = editor;
+      void save(editor, draft).catch(errorText).then((failure) => {
+        if (saving.current === editor) saving.current = undefined;
+        finish(editor, failure);
+      });
+    },
     removeEditor() { if (editor) deleteItem(editor, (failure) => finish(editor, failure)); },
     editorTargetOf(row: typeof rows[number]): Editor {
       return row.kind === 'group' ? { kind: 'Group', item: row.group } : { kind: 'List', item: row.list };
