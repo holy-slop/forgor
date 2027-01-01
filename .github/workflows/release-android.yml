@@ -3,8 +3,6 @@ run-name: ${{ (inputs.tag || github.event_name == 'push' && github.ref_type == '
 
 on:
   push:
-    # Temporary: GitHub offers manual runs only for workflows on main. Goes before the merge.
-    branches: [android]
     tags: ['v*']
   workflow_dispatch:
     inputs:
