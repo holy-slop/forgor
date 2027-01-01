@@ -25,18 +25,29 @@ export function useEntryField({ initial = '', add, change }: {
     return () => { isGone.current = true; };
   }, []);
 
-  /** Without what was used already. */
-  const fresh = (text: string) => {
+  /** What is behind the text that was used already; undefined if that isn't in front. */
+  const behindUsed = (text: string) => {
     const old = used.current?.text.trim();
     const now = text.trimStart();
-    return old && now.startsWith(old) ? now.slice(old.length) : text;
+    return old && now.startsWith(old) ? now.slice(old.length) : undefined;
   };
+  /** Without what was used already. */
+  const fresh = (text: string) => behindUsed(text) ?? text;
   /** Empties the field: its text was used, and isn't added. */
   const clear = () => {
     const mine = used.current = { text: held.current };
     held.current = '';
     // Not reported as an edit. Once it is done, the same text is one that was entered again.
-    field.current?.clear().then(() => { if (used.current === mine) used.current = undefined; }, () => {});
+    field.current?.clear().then(() => {
+      if (used.current !== mine) return;
+      // Typed behind the used text before the field was emptied, so emptied with it. (Expo settles this promise
+      // ahead of later edits.) Any other text may be in the field, and is kept.
+      const isEmptied = behindUsed(held.current) !== undefined;
+      used.current = undefined;
+      if (!isEmptied || isGone.current) return;
+      held.current = '';
+      change('');
+    }, () => {});
   };
 
   return {
@@ -55,6 +66,8 @@ export function useEntryField({ initial = '', add, change }: {
       if (isGone.current) return;
       const before = fresh(held.current);
       held.current = text;
+      // Without the used text in front the field was emptied: from here on, all of it is new.
+      if (used.current?.text.trim() && behindUsed(text) === undefined) used.current = undefined;
       const now = fresh(text);
       const broken = brokenText(before, now);
       if (!broken) return change(now);

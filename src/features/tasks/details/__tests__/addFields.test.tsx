@@ -150,6 +150,44 @@ test.each(['subtask-input', 'tag-field'])('lines pasted in %s are there once, al
   await act(async () => root.unmount());
 });
 
+/** A letter typed between the use of a text and the field's clear is emptied with it. */
+test.each([['a suggestion was tapped for', 'wo', ['home', 'Work']], ['was pasted', 'one\ntwo', ['home', 'one', 'two']]])(
+  'a letter behind a text that %s goes with it, and is no tag nobody sees', async (_, first, tags) => {
+    const { root, get, type, press, source } = await open();
+    await act(async () => get('tag-field').onFocusChange(true));
+    mockWrites = [];
+    try {
+      await type('tag-field', first);
+      if (first === 'wo') await press('tag-option-0');
+      await type('tag-field', first + 'x');
+    } finally {
+      await act(async () => mockWrites!.splice(0).forEach(write => write()));
+      mockWrites = undefined;
+    }
+    expect(get('tag-field').text.value).toBe('');
+    await press('details-done');
+    expect(source.getSnapshot().ui.tasks.a.tags).toEqual(tags);
+    await act(async () => root.unmount());
+  });
+
+test.each([[['x']], [['w', 'wo']], [['w', 'wo', 'wox']]])(
+  'what is typed into the emptied field stays, also if it is heard before the clear is: %j', async edits => {
+    const { root, get, type, press, source } = await open();
+    await act(async () => get('tag-field').onFocusChange(true));
+    await type('tag-field', 'wo');
+    mockWrites = [];
+    try {
+      await press('tag-option-0');
+      for (const text of edits) await act(async () => get('tag-field').onChangeText(text));
+    } finally {
+      await act(async () => mockWrites!.splice(0).forEach(write => write()));
+      mockWrites = undefined;
+    }
+    await press('details-done');
+    expect(source.getSnapshot().ui.tasks.a.tags).toEqual(['home', 'Work', edits[edits.length - 1]]);
+    await act(async () => root.unmount());
+  });
+
 describe('text that is left when Done is tapped', () => {
   test('is added as if Return had been pressed', async () => {
     const { root, get, type, press, source, subtasks, sheets } = await open();
