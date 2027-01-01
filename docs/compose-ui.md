@@ -89,6 +89,7 @@ The props are documented in `modules/forgor-compose/src/ReorderableList.tsx` and
 - **Scrolling.** Use `steadyScroll()` for a sheet's body. With Compose's own scrolling, the field that is typed in moves when something above it changes its height. (`SteadyPlace.kt`)
 - **Tapping into a long field** scrolls to where the cursor was before the tap, unless `followTap()` is around it. `keepVisible()` shows a whole element above the keyboard, not only the caret's line. (`IntoView.kt`)
 - **Focus stays** with a field that something covers, and the keyboard with it. `Sheet` ends it; for anything else that opens over a screen use `endFocusBelow()`.
+- **A tap elsewhere** doesn't take the focus from a field either. `endEditingOnTapOutside()` does, in a `Sheet`: what was tapped gets the tap as well, and another field takes the focus without the keyboard going.
 - **Android 8 and older** focus the first field of a new window, which opens the keyboard. `FirstFocus.kt` prevents it in a `Sheet`; a new window of our own needs it too.
 
 ## Colours

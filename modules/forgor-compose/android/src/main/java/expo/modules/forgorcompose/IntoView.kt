@@ -12,6 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -169,6 +170,8 @@ private class FollowTapNode(var tap: LastTap) : Modifier.Node(), BringIntoViewMo
 @Composable
 internal fun Modifier.steadyScroll(): Modifier {
   val state = rememberScrollState()
+  val taps = LocalSheetTaps.current
+  SideEffect { taps?.scrolling = state }
   val steady = remember { SteadyPlace() }
   val layout = remember { LayoutAgain() }
   return verticalScroll(state).then(layout).then(SteadyElement(state, steady, layout)).pointerInput(steady) {

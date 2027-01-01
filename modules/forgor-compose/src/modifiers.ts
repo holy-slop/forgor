@@ -56,5 +56,11 @@ export const turnedOff = (off: boolean): ModifierConfig => createModifier('turne
 /** Around a text field: ends its focus when the user closes the keyboard, for a field that looks different while it is typed in. */
 export const endFocusWithKeyboard = (): ModifierConfig => createModifier('endFocusWithKeyboard');
 
+/**
+ * On a text field in a `Sheet`: while it is edited, a tap outside it in the sheet ends its editing. What was tapped
+ * still gets the tap; another text field takes the focus over. A scroll ends nothing.
+ */
+export const endEditingOnTapOutside = (): ModifierConfig => createModifier('endEditingOnTapOutside');
+
 /** For a column: scrolls it, and keeps the field that is typed in where it is on the screen when something above it changes its height. */
 export const steadyScroll = (): ModifierConfig => createModifier('steadyScroll');

@@ -77,7 +77,7 @@ internal suspend fun AwaitPointerEventScope.follow(down: PointerInputChange, dra
 }
 
 /** Compose reports a gesture that was taken away, for example by Android's own Back, as a finger that lifts, already consumed. */
-private fun PointerInputChange.isCancelled() = changedToUpIgnoreConsumed() && isConsumed
+internal fun PointerInputChange.isCancelled() = changedToUpIgnoreConsumed() && isConsumed
 
 /**
  * Calls [onTouch] whenever a finger comes down anywhere in this window, before anything else gets that

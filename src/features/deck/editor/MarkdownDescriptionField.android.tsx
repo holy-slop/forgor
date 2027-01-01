@@ -2,7 +2,7 @@ import { BasicTextField, Box, useNativeState } from '@expo/ui/jetpack-compose';
 import { fillMaxWidth, semantics, testID } from '@expo/ui/jetpack-compose/modifiers';
 import { useRef } from 'react';
 
-import { endFocusWithKeyboard, followTap } from '../../../../modules/forgor-compose';
+import { endEditingOnTapOutside, endFocusWithKeyboard, followTap } from '../../../../modules/forgor-compose';
 import { FieldPlaceholder } from '../../../ui/components/FieldPlaceholder';
 import { useSheetField } from '../../../ui/details/sheetFields';
 import { useColors } from '../../../ui/theme';
@@ -10,8 +10,8 @@ import type { MarkdownDescriptionFieldProps } from './markdownFieldProps';
 
 /**
  * A card's description as plain Markdown while it is edited (`CardDescriptionField`), growing with its text.
- * Return is a newline. Nothing is normalised: `onChange` gets every change as typed. Closing the keyboard
- * leaves the field, as nothing else on the sheet may be there to tap.
+ * Return is a newline. Nothing is normalised: `onChange` gets every change as typed. A tap elsewhere in the
+ * sheet leaves the field, and so does closing the keyboard.
  */
 export function MarkdownDescriptionField(props: MarkdownDescriptionFieldProps) {
   // A new document starts over.
@@ -29,7 +29,8 @@ function Field({ markdown, draft, placeholder, autoFocus, onChange, onFocusChang
     told.current = value;
     onChange?.(value);
   };
-  useSheetField({ report() { if (text.value !== told.current) tell(text.value); } });
+  const report = () => { if (text.value !== told.current) tell(text.value); };
+  useSheetField({ report });
   return (
     <Box modifiers={[followTap(), endFocusWithKeyboard(), fillMaxWidth()]}>
       <BasicTextField value={text} selection={selection} autoFocus={autoFocus} cursorColor={primary}
@@ -41,9 +42,11 @@ function Field({ markdown, draft, placeholder, autoFocus, onChange, onFocusChang
           // A new field first says that it isn't focused.
           if (focused === wasFocused.current) return;
           wasFocused.current = focused;
+          // The last letters can still be on their way.
+          if (!focused) report();
           onFocusChange?.(focused);
         }}
-        modifiers={[testID('markdown-description'), semantics({ contentDescription: 'Markdown description' }), fillMaxWidth()]}>
+        modifiers={[testID('markdown-description'), semantics({ contentDescription: 'Markdown description' }), fillMaxWidth(), endEditingOnTapOutside()]}>
         <FieldPlaceholder>{placeholder ?? ''}</FieldPlaceholder>
       </BasicTextField>
     </Box>

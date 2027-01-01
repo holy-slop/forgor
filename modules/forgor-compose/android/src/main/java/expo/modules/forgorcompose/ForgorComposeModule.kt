@@ -54,6 +54,7 @@ private const val TURNED_OFF = "turnedOff"
 private const val UNSPOKEN = "unspoken"
 private const val SPOKEN_ACTIONS = "spokenActions"
 private const val END_FOCUS_WITH_KEYBOARD = "endFocusWithKeyboard"
+private const val END_EDITING_ON_TAP_OUTSIDE = "endEditingOnTapOutside"
 private const val STEADY_SCROLL = "steadyScroll"
 private const val ON_FONT_SCALE = "onFontScale"
 private const val OFF_ALPHA = 0.38f
@@ -177,6 +178,7 @@ class ForgorComposeModule : Module() {
         Modifier.semantics { customActions = actions }
       }
       ModifierRegistry.register(END_FOCUS_WITH_KEYBOARD) { _, _, _, _ -> Modifier.endFocusWithKeyboard() }
+      ModifierRegistry.register(END_EDITING_ON_TAP_OUTSIDE) { _, _, _, _ -> Modifier.endEditingOnTapOutside() }
       ModifierRegistry.register(STEADY_SCROLL) { _, _, _, _ -> Modifier.steadyScroll() }
     }
 
@@ -193,6 +195,7 @@ class ForgorComposeModule : Module() {
       ModifierRegistry.unregister(UNSPOKEN)
       ModifierRegistry.unregister(SPOKEN_ACTIONS)
       ModifierRegistry.unregister(END_FOCUS_WITH_KEYBOARD)
+      ModifierRegistry.unregister(END_EDITING_ON_TAP_OUTSIDE)
       ModifierRegistry.unregister(STEADY_SCROLL)
     }
 

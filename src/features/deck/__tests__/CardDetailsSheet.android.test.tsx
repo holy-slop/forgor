@@ -427,6 +427,25 @@ describe('the description', () => {
     expect(writes).toEqual([]);
   });
 
+  test('ends its editing at a tap elsewhere in the sheet, and only it', async () => {
+    await show('analytics');
+    expect(screen.modifier('markdown-description', 'endEditingOnTapOutside')).toBeDefined();
+    for (const id of ['card-title', 'card-labels-field', 'add-comment-field']) expect(screen.modifier(id, 'endEditingOnTapOutside')).toBeUndefined();
+  });
+
+  test('left before its last letters were heard, it shows them', async () => {
+    await show();
+    await act(async () => mockRich!.onPress!());
+    await focus('markdown-description', true);
+    await act(async () => {
+      screen.nativeText('markdown-description').value = 'The **last** word';
+      screen.get('markdown-description').props.onFocusChanged({ nativeEvent: { value: false } });
+    });
+    expect(mockRich!.markdown).toBe('The **last** word');
+    await screen.press('card-done');
+    expect(card()!.description).toBe('The **last** word');
+  });
+
   test('is one element for TalkBack, which finds nothing in a WebView here', async () => {
     const source = '## Goal\n\nTell **everyone**, see [Tips](https://example.com/tips), [Tips](https://example.org) or [this](/f/12) [that](javascript:void)';
     await show('analytics', {}, () => fx.session.updateCard(fx.cards.analytics, { description: source }));

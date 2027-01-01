@@ -18,6 +18,7 @@ import androidx.compose.material3.SheetState
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -109,6 +110,7 @@ class SheetView(context: Context, appContext: AppContext) : ExpoComposeView<Shee
     LaunchedEffect(Unit) { focus.clearFocus() }
     var hasFocus by remember { mutableStateOf(false) }
     var isFieldless by remember { mutableStateOf(false) }
+    val taps = remember { SheetTaps() }
     ModalBottomSheet(
       onDismissRequest = {
         // Material calls this once for the gesture and once for the animation.
@@ -130,7 +132,8 @@ class SheetView(context: Context, appContext: AppContext) : ExpoComposeView<Shee
               isHeld = false
             }
           }
-        },
+        }
+        .then(taps.watch()),
       sheetState = sheet,
       containerColor = props.containerColor.value.composeOrNull ?: BottomSheetDefaults.ContainerColor,
       contentColor = MaterialTheme.colorScheme.onSurface,
@@ -145,7 +148,7 @@ class SheetView(context: Context, appContext: AppContext) : ExpoComposeView<Shee
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) DarkBarBehindButtons()
       // Before Material's own handler, which would leave the sheet shrunk after a refused gesture.
       BackHandler(enabled = props.handlesBack.value || props.blocked.value) { onBack(Unit) }
-      Children(UIComposableScope())
+      CompositionLocalProvider(LocalSheetTaps provides taps) { Children(UIComposableScope()) }
     }
   }
 }
