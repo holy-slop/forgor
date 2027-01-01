@@ -29,14 +29,14 @@ export type { EditableTitleProps } from './useEditableTitle';
  */
 export const EditableTitle = memo(function EditableTitle(props: EditableTitleProps) {
   const { label, uid } = props;
-  const { text, before } = useFieldState(props.initialTitle === '' ? ZWSP : props.initialTitle);
+  const { text, before, pace } = useFieldState(props.initialTitle === '' ? ZWSP : props.initialTitle);
   // What JS writes is no edit of the user's.
   const [title] = useState(() => ({
     get value() { return text.value; },
     set value(next: string) { text.value = before.value = next; },
   }));
   const { attach, onLine, onFocusChange, focusAtEnd, suggestion } = useEditableTitle(props, title, { registersOnAppear: true });
-  const onTextChange = useReturnKey(text, 'title', onLine, undefined, before);
+  const onTextChange = useReturnKey(text, 'title', onLine, undefined, before, pace);
   return (
     <>
       <TextField

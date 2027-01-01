@@ -30,12 +30,12 @@ jest.mock('@expo/ui/swift-ui', () => new Proxy({
   },
 }, { get: (obj, key) => Reflect.get(obj, key) ?? key }));
 
-const holder: { entry?: CardEntry } = {};
+const holder: { entry?: CardEntry; onDelete?: (card: string) => void } = {};
 
 /** The board's use of the entry, for one column: its editor rows (cards render nothing here). */
 function Column({ session, columnId }: { session: BoardSession; columnId: string }) {
   const { columns, labels } = useSyncExternalStore(session.subscribe, session.getSnapshot);
-  const entry = useCardEntry(session, { accent: 'blue', labels });
+  const entry = useCardEntry(session, { accent: 'blue', labels, onDelete: holder.onDelete });
   useLayoutEffect(() => { holder.entry = entry; });
   const column = columns.find(c => c.id === columnId)!;
   return entry.rows(column).map(row => 'id' in row ? null : <Fragment key={rowKey(row)}>{entry.editor(row, column)}</Fragment>);
@@ -45,6 +45,33 @@ async function open(root: ReturnType<typeof createRoot>, session: BoardSession, 
   await act(async () => root.render(<Column session={session} columnId={columnId} />));
   await act(async () => holder.entry!.start(columnId));
 }
+
+test('Backspace in the emptied title of a card asks to delete it, and the title comes back', async () => {
+  const { session, columns } = await launchPlan();
+  const column = columns.todo;
+  const [first, card] = session.cardsOf(column);
+  const onDelete = holder.onDelete = jest.fn();
+  mockFields.clear();
+  const root = createRoot();
+  await open(root, session, column);
+  await act(async () => holder.entry!.edit(card));
+  const field = mockFields.get('deck-1')!;
+  field.drafts.set(field.uid, '');
+  // Held: it stays where it is.
+  let row: unknown;
+  await act(async () => { row = field.onBackspaceEmpty(field.uid, undefined, true); });
+  expect(row).toEqual({ uid: field.uid, title: '' });
+  expect(holder.entry!.active?.uid).toBe(field.uid);
+  expect(onDelete).not.toHaveBeenCalled();
+  await act(async () => { row = field.onBackspaceEmpty(field.uid); });
+  expect(onDelete.mock.calls).toEqual([[card.id]]);
+  expect(holder.entry!.active).toBeUndefined();
+  field.onBlurTitle(field.uid, '');
+  expect(session.card(card.id)!.title).toBe(card.title);
+  expect(session.card(first.id)!.title).toBe(first.title);
+  await act(async () => root.unmount());
+  holder.onDelete = undefined;
+});
 
 test.each(['move', 'delete', 'late blur', 'newer blur', 'early blur', 'delete with blur'])('Backspace edit across a change made elsewhere and %s', async action => {
   const { session, columns } = await launchPlan();

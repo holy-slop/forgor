@@ -4,7 +4,7 @@ import type { State, VisibleRow } from '../../model';
 /** Nobody empties so many titles while JavaScript is busy. */
 export const ROWS_ABOVE = 6;
 
-const UNKNOWN: RowAbove = { uid: null, title: '', isNextHere: false, staysHere: false };
+const UNKNOWN: RowAbove = { uid: null, title: '', isNextHere: false, staysHere: false, isKept: false };
 
 /** Where Backspace leads from a row, nearest last, and from a new one made there. Android's title field needs it in advance. */
 export interface RowsAround {
@@ -13,6 +13,10 @@ export interface RowsAround {
   next: RowAbove[];
   /** The same once that row has been left with a title, and has gone where it belongs. */
   kept: RowAbove[];
+  /** The row's stored title, or none if it is new. */
+  stored: string;
+  /** The row has subtasks, shown or not, so Backspace doesn't delete it. */
+  isKept: boolean;
 }
 
 /**
@@ -24,20 +28,22 @@ export interface RowsAround {
  */
 export function rowsAround(
   shown: readonly VisibleRow[],
-  ui: Pick<State, 'editingUid' | 'draftUid'>,
+  ui: Pick<State, 'editingUid' | 'draftUid'> & Partial<Pick<State, 'tasks'>>,
   place: 'subtasks' | 'row' | 'flat',
 ): RowsAround {
   const rows = shown.filter(({ uid, task }) => uid !== ui.draftUid || uid === ui.editingUid || task.title.trim());
   const at = rows.findIndex(row => row.uid === ui.editingUid);
-  if (at < 0) return { above: [UNKNOWN], next: [UNKNOWN], kept: [UNKNOWN] };
+  if (at < 0) return { above: [UNKNOWN], next: [UNKNOWN], kept: [UNKNOWN], stored: '', isKept: false };
+  const parents = new Set(Object.values(ui.tasks ?? {}).map(task => task.parentUid));
   const told = (list: readonly VisibleRow[]) => {
     const near = list.slice(-ROWS_ABOVE).map((row): RowAbove => {
       const isLeaf = !row.hasChildren || row.isCollapsed;
-      return { uid: row.uid, title: row.task.title, isNextHere: place === 'row' || (place === 'subtasks' && isLeaf), staysHere: place !== 'flat' && isLeaf };
+      return { uid: row.uid, title: row.task.title, isNextHere: place === 'row' || (place === 'subtasks' && isLeaf), staysHere: place !== 'flat' && isLeaf, isKept: parents.has(row.uid) };
     });
     return near.length < list.length ? [UNKNOWN, ...near] : near;
   };
   const row = rows[at];
+  const own = { stored: row.uid === ui.draftUid ? '' : row.task.title, isKept: parents.has(row.uid) };
   let end = at + 1;
   while (end < rows.length && rows[end].depth > row.depth) end++;
   const above = rows.slice(0, at);
@@ -45,11 +51,11 @@ export function rowsAround(
   const isNew = ui.editingUid === ui.draftUid;
   if (place === 'flat' || (at === 0 && place === 'row' && isNew)) {
     const below = [UNKNOWN, ...told([row])];
-    return { above: told(above), next: below, kept: isNew ? below : [UNKNOWN] };
+    return { above: told(above), next: below, kept: isNew ? below : [UNKNOWN], ...own };
   }
   const below = rows.slice(at + 1, end);
   const isParent = row.hasChildren && !row.isCollapsed;
   // Deeper rows below one without subtasks belong to the row above, which it is about to leave.
   const kept = isParent ? [...above, row, ...below] : [...above, ...below, row];
-  return { above: told(above), next: told(isParent && place === 'row' ? [...above, row] : kept), kept: told(kept) };
+  return { above: told(above), next: told(isParent && place === 'row' ? [...above, row] : kept), kept: told(kept), ...own };
 }

@@ -12,11 +12,16 @@ import type { NativeField, TitleSource } from './handoffTypes';
  * `fresh` are the new rows that Android has stored although they are still being typed
  * (`useCommitOnLeave`), as they were stored. For the user they are as new as the draft row: left
  * blank, they go, unless they have got anything else since, here or from another device.
+ *
+ * `seen` is the stored title that the user has had in the edited row, and `doomed` are the emptied reminders that
+ * Backspace has left, with that title: they go when their edit ends, as a blank draft does.
  */
 export function useTypedTitles(controller: TitleSource) {
   const [fields] = useState(() => new Map<string, NativeField>());
   const [drafts] = useState(() => new Map<string, string>());
   const [fresh] = useState(() => new Map<string, Task>());
+  const seenRef = useRef<{ uid: string; title: string } | undefined>(undefined);
+  const [doomed] = useState(() => new Map<string, string>());
   const focusedRef = useRef<{ uid: string; field?: NativeField } | undefined>(undefined);
   const removingRef = useRef<string | undefined>(undefined);
 
@@ -29,9 +34,18 @@ export function useTypedTitles(controller: TitleSource) {
 
   const isNew = useMemo(() => (uid: string) => uid === controller.getSnapshot().ui.draftUid || fresh.has(uid), [controller, fresh]);
 
+  /** Backspace may delete this reminder: it has no subtasks, hidden ones included, and nobody has renamed it meanwhile. */
+  const canDelete = useMemo(() => (uid: string, title?: string) => {
+    const { tasks } = controller.getSnapshot().ui;
+    return !!title?.trim() && tasks[uid]?.title === title && !Object.values(tasks).some(task => task.parentUid === uid);
+  }, [controller]);
+
   /** Ends the edit of a row with this title. */
   const endEdit = useMemo(() => (type: 'blurEdit' | 'submitEdit', uid: string, title: string) => {
     const saved = fresh.get(uid);
+    const had = doomed.get(uid);
+    doomed.delete(uid);
+    if (seenRef.current?.uid === uid) seenRef.current = undefined;
     if (saved && !controller.getSnapshot().ui.tasks[uid]) {
       // Deleted meanwhile. The list would say that a change was not saved.
       fresh.delete(uid);
@@ -39,10 +53,11 @@ export function useTypedTitles(controller: TitleSource) {
     }
     if (!controller.dispatch({ type, uid, title })) return false;
     fresh.delete(uid);
+    if (had !== undefined && !title.trim() && canDelete(uid, had)) controller.dispatch({ type: 'delete', uid });
     return !saved || !!title.trim() || !controller.hasGainedNothing(saved) || controller.dispatch({ type: 'delete', uid });
-  }, [controller, fresh]);
+  }, [controller, fresh, doomed, canDelete]);
 
-  return { fields, drafts, fresh, focusedRef, removingRef, knownTitle, isNew, endEdit };
+  return { fields, drafts, fresh, seenRef, doomed, canDelete, focusedRef, removingRef, knownTitle, isNew, endEdit };
 }
 
 type Typed = ReturnType<typeof useTypedTitles>;
@@ -62,6 +77,7 @@ export function useCommitOnLeave({
   drafts,
   fields,
   fresh,
+  seenRef,
   knownTitle,
   isNew,
   endEdit,
@@ -69,7 +85,7 @@ export function useCommitOnLeave({
   focusedRef,
   setRetiring,
   onSave,
-}: Pick<Typed, 'drafts' | 'fields' | 'fresh' | 'knownTitle' | 'isNew' | 'endEdit' | 'removingRef' | 'focusedRef'> & {
+}: Pick<Typed, 'drafts' | 'fields' | 'fresh' | 'seenRef' | 'knownTitle' | 'isNew' | 'endEdit' | 'removingRef' | 'focusedRef'> & {
   controller: TitleSource;
   /** The state setter of the retiring row: the app going to the background stops showing it. */
   setRetiring: (none: undefined) => void;
@@ -109,6 +125,7 @@ export function useCommitOnLeave({
         const saved = fresh.get(uid);
         const isStillNew = saved ? controller.hasGainedNothing(saved) : isNew(uid);
         if (!controller.dispatch({ type: 'rename', uid, title })) continue;
+        if (seenRef.current?.uid === uid && seenRef.current.title === task.title) seenRef.current = { uid, title };
         if (isStillNew) fresh.set(uid, controller.getSnapshot().ui.tasks[uid]);
         else fresh.delete(uid);
       }
@@ -125,6 +142,6 @@ export function useCommitOnLeave({
       focus?.remove();
       finish();
     };
-  }, [controller, drafts, fields, fresh, isNew, finish, setRetiring]);
+  }, [controller, drafts, fields, fresh, seenRef, isNew, finish, setRetiring]);
   return finish;
 }

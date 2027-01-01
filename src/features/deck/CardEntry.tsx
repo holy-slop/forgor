@@ -60,6 +60,8 @@ export function useCardEntry(session: BoardSession, options: {
   onActiveFocus?: () => void;
   /** The (i) of an edited card: its details (the entry has ended and saved first). */
   onInfo?: (card: string) => void;
+  /** Backspace in a card's emptied title: asks whether to delete it. */
+  onDelete?: (card: string) => void;
 }) {
   const { accent, labels } = options;
   const [drafts] = useState(() => new Map<string, string>());
@@ -191,9 +193,18 @@ export function useCardEntry(session: BoardSession, options: {
         }
         end();
       },
-      backspace(id: string) {
+      backspace(id: string, _to?: string, isHeld?: boolean): EditedRow | undefined {
         const current = active.current;
         if (!current || finished.current || current.uid !== id) return;
+        const card = current.card === undefined ? undefined : session.card(current.card);
+        if (card) {
+          if (isHeld) return { uid: id, title: '' };
+          // The title comes back, and the question is the swipe's.
+          drafts.delete(id);
+          close();
+          callbacks.current.onDelete?.(card.id);
+          return;
+        }
         drafts.delete(id);
         const cards = session.cardsOf(current.column);
         const index = current.card === undefined ? Math.min(current.index, cards.length)

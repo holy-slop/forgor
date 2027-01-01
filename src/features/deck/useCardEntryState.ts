@@ -15,11 +15,14 @@ export interface EntryRow { key: string; column: string; card?: Card }
  * Typing cards on a board where one title field goes from row to row (Android): the state and the rules of
  * `useCardEntry` there, which are those of a task list's rows. iOS has a field per row and its own rules.
  */
-export function useCardEntryState(session: BoardSession, { onActiveFocus }: { onActiveFocus?: () => void } = {}) {
+export function useCardEntryState(session: BoardSession, { onActiveFocus, onDelete }: {
+  onActiveFocus?: () => void;
+  onDelete?: (card: string) => void;
+} = {}) {
   const [titles] = useState(() => new CardTitles(session));
   const { ui, readOnly } = useSyncExternalStore(titles.subscribe, titles.getSnapshot);
   const [latest] = useState((): LatestList => ({ get current() { return { state: titles.getSnapshot().ui, rows: titles.rowsIn() }; } }));
-  const { drafts, fresh, editing, finish } = useKeyboardHandoff(titles, latest);
+  const { drafts, fresh, editing, finish } = useKeyboardHandoff(titles, latest, { keepsStored: true });
 
   const edited = titles.edited();
   const { uid, column } = edited ?? {};
@@ -65,13 +68,19 @@ export function useCardEntryState(session: BoardSession, { onActiveFocus }: { on
     };
   });
 
-  const field = useMemo((): Omit<TitleEditing, 'suspend' | 'resume' | 'unsaved' | 'abandon' | 'handOffToNewRow' | 'startEditing'> => ({
+  const field = useMemo((): Omit<TitleEditing, 'suspend' | 'resume' | 'unsaved' | 'abandon' | 'handOffToNewRow' | 'startEditing' | 'hasStored'> & { askDelete(uid: string): void } => ({
     ...editing,
+    /** Backspace in the emptied title of a card: it comes back, and the question is the swipe's. */
+    askDelete(uid) {
+      const card = titles.card(uid);
+      calls.close();
+      if (card) onDelete?.(card.id);
+    },
     focusTitle(uid, native) {
       editing.focusTitle(uid, native);
       if (titles.edited()?.uid === uid) onActiveFocus?.();
     },
-  }), [editing, titles, onActiveFocus]);
+  }), [editing, titles, calls, onActiveFocus, onDelete]);
 
   return {
     ...calls, active, drafts, field, readOnly,

@@ -32,6 +32,8 @@ export interface TitleApp {
   /** Return, and Backspace in a blank row, which has led the field `to` another. They tell which row is edited now. */
   submit(uid: string, title: string): EditedRow | undefined | void;
   backspace(uid: string, to?: string): EditedRow | undefined | void;
+  /** Backspace in an emptied row that is only deleted after a question. The number of the event. */
+  ask?(uid: string, n: number): void;
   /** The field, which has the focus, has gone on to this row. A mounted editor says so itself. */
   focus(uid: string): void;
   /** The field is no longer in this row. Its last title. */
@@ -137,6 +139,10 @@ export class TitleLines {
     const title = this.titleIn(row, event);
     if (!app || uid === undefined || title === undefined) return;
     const isLate = row !== this.row;
+    if (kind === 'ask') {
+      if (!isLate) app.ask?.(uid, n);
+      return;
+    }
     const isNews = title !== row.last;
     row.last = title;
     if (kind === 'return' || kind === 'up') {

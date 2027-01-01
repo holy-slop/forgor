@@ -96,7 +96,8 @@ export class CardTitles {
     return at < 0 ? undefined : cards.slice(0, at + 1).map(card => card.id);
   }
 
-  private card(uid: string): Card | undefined {
+  /** The card of a row. */
+  card(uid: string): Card | undefined {
     return this.session.card(this.cards.get(uid) ?? uid);
   }
 

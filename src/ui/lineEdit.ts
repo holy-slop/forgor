@@ -81,6 +81,23 @@ export function brokenText(before: string, value: string): BrokenText | undefine
   return { joined, lines: parts.map((part) => part.trim()).filter((part) => part !== '') };
 }
 
+/**
+ * Tells a held Backspace from one pressed again, by the time between, as neither system's keyboard on the screen
+ * says which it is: nobody presses a key again within 150 ms, and UIKit repeats a held one every 100. In such a run a
+ * late one still counts, and whole words, which a key held for longer deletes, may come more slowly. `count`: how many
+ * characters went, none in a blank row. DeletePace.kt has the same rule.
+ *
+ * Gives the `last` for the next one: the time, "w" in a run of words and "h" at the end if the key is held. A text,
+ * as it is kept in a native state; empty before the first.
+ */
+export function deletePace(last: string, at: number, count: number): string {
+  'worklet';
+  const gap = at - (parseInt(last, 10) || 0);
+  const isWords = gap < 600 && (last.indexOf('w') !== -1 || count > 1);
+  const isHeld = isWords || gap < (last.indexOf('h') !== -1 ? 250 : 150);
+  return at + (isWords ? 'w' : '') + (isHeld ? 'h' : '');
+}
+
 /** Pure, and a worklet, so it runs on either thread. `before`: the text before this edit, in the mode `title`. */
 export function lineEdit(value: string, mode: ReturnMode, before?: string): LineEdit {
   'worklet';
@@ -114,8 +131,8 @@ export function writeText(state: TextState, selection: SelectionState | undefine
   if (selection) selection.value = { start: value.length, end: value.length };
 }
 
-/** Tells JS: the raw value, whether it was a Return, and the lines if several were pasted. */
-type Deliver = (value: string, submit: boolean, lines?: string[]) => void;
+/** Tells JS: the raw value, whether it was a Return, the lines if several were pasted, and whether Backspace is held. */
+type Deliver = (value: string, submit: boolean, lines?: string[], isHeld?: boolean) => void;
 
 type ScheduleOnRN = <A extends unknown[]>(fn: (...args: A) => void, ...args: A) => void;
 
@@ -138,17 +155,27 @@ function returnKeyWorklet(
   selection: SelectionState | undefined,
   mode: ReturnMode,
   before: TextState | undefined,
+  pace: TextState | undefined,
   deliver: Deliver,
 ): (value: string) => void {
   return (reported: string) => {
     'worklet';
     const edit = lineEdit(reported, mode, before ? before.value : undefined);
+    let isHeld = false;
+    if (before && pace) {
+      const count = Array.from(before.value.replace(/\u200B/g, '')).length - Array.from(reported.replace(/\u200B/g, '')).length;
+      const isDeleted = !edit.submit && (count > 0 || reported === '');
+      const next = isDeleted ? deletePace(pace.value, Date.now(), count) : '';
+      pace.value = next;
+      isHeld = next.indexOf('h') !== -1;
+    }
     if (edit.write !== undefined) writeText(text, selection, edit.write);
     if (before) before.value = edit.write !== undefined ? edit.write : reported;
     const value = edit.returned === undefined ? reported : edit.returned;
     // On the UI runtime (`__RUNTIME_KIND` 2) hop to JS; run as a plain JS callback, call directly.
     const runtime = (globalThis as { __RUNTIME_KIND?: number }).__RUNTIME_KIND ?? 1;
-    const args: Parameters<Deliver> = edit.lines ? [value, true, edit.lines] : [value, edit.submit];
+    const args: Parameters<Deliver> = edit.lines ? [value, true, edit.lines]
+      : isHeld && reported === '' ? [value, false, undefined, true] : [value, edit.submit];
     if (scheduleOnRN && runtime !== 1) scheduleOnRN(deliver, ...args);
     else deliver(...args);
   };
@@ -162,7 +189,8 @@ function returnKeyWorklet(
  *
  * With `before`, another state of the same initial value, several pasted lines come as `lines`. The field
  * reports only its new text, so the worklet keeps the old one there to tell a paste from a Return. Whoever else
- * writes `text` must write `before` as well.
+ * writes `text` must write `before` as well. With `pace`, a state of its own, `onLine` also hears whether the
+ * Backspace that emptied the field or came in the empty one is a held key's.
  *
  * The returned worklet is created once, so `@expo/ui` serializes it once: the states and `mode` are
  * read on the first render (like `useNativeState`'s initial value), and it always calls the
@@ -174,8 +202,9 @@ export function useReturnKey(
   onLine: Deliver,
   selection?: SelectionState,
   before?: TextState,
+  pace?: TextState,
 ): (value: string) => void {
-  const [key] = useState(() => createReturnKey(text, selection, mode, before, onLine));
+  const [key] = useState(() => createReturnKey(text, selection, mode, before, pace, onLine));
   useEffect(() => key.handle(onLine));
   return key.worklet;
 }
@@ -186,11 +215,12 @@ function createReturnKey(
   selection: SelectionState | undefined,
   mode: ReturnMode,
   before: TextState | undefined,
+  pace: TextState | undefined,
   onLine: Deliver,
 ) {
   let handler = onLine;
   return {
-    worklet: returnKeyWorklet(text, selection, mode, before, (...args) => handler(...args)),
+    worklet: returnKeyWorklet(text, selection, mode, before, pace, (...args) => handler(...args)),
     handle(next: typeof onLine) {
       handler = next;
     },

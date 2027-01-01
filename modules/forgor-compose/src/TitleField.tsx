@@ -11,6 +11,8 @@ export interface RowAbove {
   isNextHere: boolean;
   /** And it is still there once it has been left. */
   staysHere: boolean;
+  /** Backspace doesn't delete it once it is empty: it has subtasks. */
+  isKept: boolean;
 }
 
 /** Which row the field is in. TitleLines.kt has the rules. */
@@ -23,12 +25,12 @@ export interface TitlePlace {
 
 /**
  * Something was typed (`text`), or the user went to another row (`return`; `up`: Backspace in a blank one),
- * or the app moved the field (`moved`).
+ * or the app moved the field (`moved`). `ask`: Backspace in an emptied row, where the field `asks`.
  */
 export interface TitleEvent extends TitlePlace {
   /** Counts the events. */
   n: number;
-  kind: 'text' | 'return' | 'up' | 'moved' | 'focus' | 'blur';
+  kind: 'text' | 'return' | 'up' | 'moved' | 'ask' | 'focus' | 'blur';
   /**
    * The row it was typed in: its `uid`, or "+move.line" of a new one the app hasn't named yet. `null` when
    * the field is in no row, because the user has ended editing.
@@ -54,6 +56,12 @@ export interface TitleFieldProps extends TitlePlace {
   above: RowAbove[];
   next: RowAbove[];
   kept: RowAbove[];
+  /** The title that is stored for the row. None: it is new, and Backspace leaves it without more ado. */
+  stored: string;
+  /** Backspace doesn't delete this row once it is empty. */
+  isKept: boolean;
+  /** Backspace in an emptied row that isn't new deletes nothing, but reports `ask`. */
+  asks: boolean;
   /** Takes the focus, once per row. */
   autoFocus: boolean;
   /** A `useNativeState`: the events the app may not have heard of yet, for reading them without waiting. */

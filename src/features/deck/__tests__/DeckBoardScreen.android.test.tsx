@@ -378,6 +378,25 @@ describe('typing', () => {
     expect(titles(fx.columns.todo)).toHaveLength(5);
   });
 
+  test('Backspace in the emptied title of a card asks what the swipe asks, and Cancel keeps the title', async () => {
+    await show();
+    const id = fx.cards.photographer;
+    await edit(id);
+    expect(field().asks).toBe(true);
+    await send('text', '');
+    await send('ask');
+    expect(fields()).toHaveLength(0);
+    expect(screen.has('confirm-remove-card')).toBe(true);
+    await screen.press('cancel-remove-card');
+    expect(fx.session.card(id)!.title).toBe('Book a photographer');
+    await edit(id);
+    await send('text', '');
+    await send('ask');
+    await screen.press('confirm-remove-card');
+    expect(fx.session.card(id)).toBeUndefined();
+    expect(titles(fx.columns.todo)).toHaveLength(3);
+  });
+
   test('a tap on a card of another column takes the field there', async () => {
     await show();
     await edit(fx.cards.photographer);

@@ -19,12 +19,14 @@ export type { LatestList, NativeField, TitleEditing } from './handoffTypes';
  * Leaving the list ends editing: the typed text is kept (a blank row goes), and the list does not
  * reopen with a row in edit mode (the list's session outlives the screen).
  */
-export function useKeyboardHandoff(controller: TitleSource, latest: LatestList, { onSave }: {
+export function useKeyboardHandoff(controller: TitleSource, latest: LatestList, { onSave, keepsStored = false }: {
   /** Android is about to store the titles being typed while editing goes on. */
   onSave?: () => void;
+  /** Backspace deletes no stored row: a card is only deleted after a question. */
+  keepsStored?: boolean;
 } = {}) {
   const suspended = useRef(false);
-  const { fields, drafts, fresh, focusedRef, removingRef, knownTitle, isNew, endEdit } = useTypedTitles(controller);
+  const { fields, drafts, fresh, seenRef, doomed, canDelete, focusedRef, removingRef, knownTitle, isNew, endEdit } = useTypedTitles(controller);
   const [deadlines] = useState(() => createRetirement({ fallbackMs: RETIRE_FALLBACK_MS }));
   useEffect(() => () => deadlines.dispose(), [deadlines]);
 
@@ -50,7 +52,7 @@ export function useKeyboardHandoff(controller: TitleSource, latest: LatestList, 
     if (title.trim() && controller.dispatch({ type: 'rename', uid, title })) drafts.delete(uid);
   }, [controller, drafts, knownTitle]);
 
-  const finish = useCommitOnLeave({ controller, drafts, fields, fresh, knownTitle, isNew, endEdit, removingRef, focusedRef, setRetiring, onSave });
+  const finish = useCommitOnLeave({ controller, drafts, fields, fresh, seenRef, knownTitle, isNew, endEdit, removingRef, focusedRef, setRetiring, onSave });
 
   useEffect(() => {
     if (!draftUid) return;
@@ -171,6 +173,7 @@ export function useKeyboardHandoff(controller: TitleSource, latest: LatestList, 
         focusedRef.current = undefined;
         drafts.clear();
         fresh.clear();
+        doomed.clear();
         setRetiring(undefined);
         const { editingUid, draftUid } = controller.getSnapshot().ui;
         if (editingUid !== undefined || draftUid !== undefined) controller.dispatch({ type: 'stopEditing' });
@@ -227,6 +230,7 @@ export function useKeyboardHandoff(controller: TitleSource, latest: LatestList, 
         // The destination and mounted handle together identify this handoff.
         if (uid !== editingUid || (field && fields.get(uid) !== field)) return;
         focusedRef.current = { uid, field: fields.get(uid) };
+        if (seenRef.current?.uid !== uid) seenRef.current = { uid, title: controller.getSnapshot().ui.tasks[uid]?.title ?? '' };
         for (const outgoing of [...fresh.keys()]) {
           if (outgoing !== uid && outgoing !== removingRef.current && endEdit('blurEdit', outgoing, knownTitle(outgoing))) drafts.delete(outgoing);
         }
@@ -246,9 +250,19 @@ export function useKeyboardHandoff(controller: TitleSource, latest: LatestList, 
         setRetiring(undefined);
         finishRemoval();
       },
-      backspaceEmpty(uid, to) {
+      hasStored(uid, title) {
+        if (seenRef.current?.uid === uid) seenRef.current = { uid, title };
+      },
+      backspaceEmpty(uid, to, isHeld) {
         if (blocked()) return undefined;
-        // Like Reminders: an empty draft goes, the cursor moves to the end of the row above.
+        const stored = isNew(uid) || keepsStored ? undefined : controller.getSnapshot().ui.tasks[uid];
+        if (stored?.title.trim()) {
+          const hasSubtasks = Object.values(controller.getSnapshot().ui.tasks).some(task => task.parentUid === uid);
+          if (isHeld || (to === undefined && hasSubtasks)) return edited();
+          // Renamed elsewhere meanwhile: it stays, for the user to see.
+          if (seenRef.current?.uid === uid && canDelete(uid, seenRef.current.title)) doomed.set(uid, stored.title);
+        }
+        // Like Reminders: an empty row goes, the cursor moves to the end of the row above.
         // Same hand-off as Return: this (empty) field stays mounted and focused until the row
         // above takes focus, so first responder moves directly and the keyboard does not dip.
         commitDraft();
@@ -277,9 +291,9 @@ export function useKeyboardHandoff(controller: TitleSource, latest: LatestList, 
           // Remove the blank from the model so + gets a fresh UID. Keep its
           // keyed editor in the view until focus or the retirement deadline.
           const uid = removingRef.current;
-          const { draftUid, tasks } = controller.getSnapshot().ui;
+          const { tasks } = controller.getSnapshot().ui;
           finishRemoval();
-          if (uid === draftUid && !controller.getSnapshot().ui.tasks[uid]) {
+          if (tasks[uid] && !controller.getSnapshot().ui.tasks[uid]) {
             setRetiring({ uid, snapshot: tasks[uid] });
             return tasks[uid];
           }
@@ -289,7 +303,7 @@ export function useKeyboardHandoff(controller: TitleSource, latest: LatestList, 
         if (editingUid && !draftUid) setRetiring({ uid: editingUid });
       },
     }),
-    [blocked, controller, drafts, fields, fresh, latest, finishRemoval, knownTitle, isNew, endEdit, commitDraft, reconcile, edited, focusedRef, removingRef]
+    [blocked, controller, drafts, fields, fresh, seenRef, doomed, canDelete, keepsStored, latest, finishRemoval, knownTitle, isNew, endEdit, commitDraft, reconcile, edited, focusedRef, removingRef]
   );
 
   return { drafts, fresh, retiringUid, retiring: retiring?.snapshot, editing, finish };

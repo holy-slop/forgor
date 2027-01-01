@@ -10,8 +10,8 @@ const rowsOf = (text: string) => text.split(' ').map((word): VisibleRow => {
 });
 type Place = Parameters<typeof rowsAround>[2];
 const show = (text: string, uid: string, place: Place) => {
-  const around = rowsAround(rowsOf(text), { editingUid: uid }, place);
-  return Object.values(around).map((list: RowAbove[]) => list.map(r => r.uid ?? '?').join(' '));
+  const { above, next, kept } = rowsAround(rowsOf(text), { editingUid: uid }, place);
+  return [above, next, kept].map((list: RowAbove[]) => list.map(r => r.uid ?? '?').join(' '));
 };
 
 test('a new row goes below the subtasks in a list', () => {
@@ -28,8 +28,10 @@ test('in a smart list it goes right below, and under the subtasks once it is lef
 });
 
 test('a smart list has a row from the add button on top, and nobody knows yet where it goes from there', () => {
-  const around = (place: Place, text: string) => Object.values(rowsAround(rowsOf(text), { editingUid: 'n', draftUid: 'n' }, place))
-    .map((list: RowAbove[]) => list.map(r => r.uid ?? '?').join(' '));
+  const around = (place: Place, text: string) => {
+    const { above, next, kept } = rowsAround(rowsOf(text), { editingUid: 'n', draftUid: 'n' }, place);
+    return [above, next, kept].map((list: RowAbove[]) => list.map(r => r.uid ?? '?').join(' '));
+  };
   expect(around('row', 'n a b')).toEqual(['', '? n', '? n']);
   expect(around('row', 'a n b')).toEqual(['a', 'a n', 'a n']);
   expect(around('subtasks', 'n')).toEqual(['', 'n', 'n']);

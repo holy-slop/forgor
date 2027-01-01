@@ -128,6 +128,29 @@ test('Scheduled gives a reused draft a fresh deadline in another date section', 
   }
 });
 
+test('Backspace in an emptied reminder of a smart list deletes it', async () => {
+  const { editor, root, task } = await setup();
+  const first = editor();
+  await act(async () => first.actions.focusTitle(first.uid));
+  await act(async () => first.actions.submitTitle(first.uid, 'First'));
+  const second = editor();
+  await act(async () => second.actions.focusTitle(second.uid));
+  await act(async () => second.actions.submitTitle(second.uid, 'Second'));
+  const blank = editor();
+  await act(async () => blank.actions.focusTitle(blank.uid));
+  await act(async () => blank.actions.backspaceEmpty(blank.uid));
+  await act(async () => blank.actions.focusTitle(second.uid));
+  expect(task(second.uid)?.title).toBe('Second');
+  await act(async () => {
+    second.actions.drafts.set(second.uid, '');
+    second.actions.backspaceEmpty(second.uid);
+  });
+  await act(async () => second.actions.focusTitle(first.uid));
+  expect(task(second.uid)).toBeUndefined();
+  expect(task(first.uid)?.title).toBe('First');
+  await act(async () => root.unmount());
+});
+
 test('Scheduled retains the Backspaced editor through + until the handoff expires', async () => {
   jest.useFakeTimers();
   try {

@@ -24,7 +24,9 @@ export interface EditableTitleProps extends Partial<Pick<TitleEditing, 'blocked'
   /** Called when this field actually became first responder. */
   onFocusTitle: TitleEditing['focusTitle'];
   /** Backspace in an empty field (discards a new draft and edits the previous one). The answer is as for Return. */
-  onBackspaceEmpty: TitleEditing['backspaceEmpty'] | ((uid: string, to?: string) => void);
+  onBackspaceEmpty: TitleEditing['backspaceEmpty'] | ((uid: string, to?: string, isHeld?: boolean) => void);
+  /** Android: Backspace in the emptied title of a card, which isn't deleted without a question. */
+  onAskDelete?: (uid: string) => void;
 }
 
 /** What a text field offers through its `ref`. */
@@ -76,11 +78,12 @@ export function useEditableTitle({
   const submitted = useRef(false);
   const removed = useRef(false);
   const field = useRef<FieldRef>(null);
-  const onBackspace = () => {
+  const onBackspace = (isHeld?: boolean) => {
     if (blocked?.() || removed.current) return;
     removed.current = true;
     drafts.set(uid, '');
-    onBackspaceEmpty(uid);
+    // The answer names the row itself if it stays.
+    if (onBackspaceEmpty(uid, undefined, isHeld)?.uid === uid) removed.current = false;
   };
   /**
    * iOS: several pasted lines, of which the field has the first. Each goes on to the next as Return would. The
@@ -105,7 +108,7 @@ export function useEditableTitle({
   };
   // Runs on the UI thread (see `useReturnKey`): the "\n" of Return is stripped and the zero-width
   // space put back in the same native update, so neither is ever drawn. Here we only decide.
-  const onLine = (value: string, submit: boolean, lines?: string[]) => {
+  const onLine = (value: string, submit: boolean, lines?: string[], isHeld?: boolean) => {
     if (lines) return paste(lines);
     if (blocked?.() || removed.current) return;
     const title = clean(value);
@@ -123,7 +126,7 @@ export function useEditableTitle({
       // Only the placeholder character was there: Backspace on an empty row. The worklet already
       // put the character back, so the caret stays on its line while the screen hands focus to
       // the previous row and removes this one.
-      onBackspace();
+      onBackspace(isHeld);
       return;
     }
     drafts.set(uid, title);

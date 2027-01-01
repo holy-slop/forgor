@@ -48,6 +48,7 @@ Several lines come in one change of the text. `brokenText` (`BrokenText.kt`) com
 ### Return
 
 - Compose moves or ends the focus itself for the keyboard actions Next and Done. `Go` is the only one it leaves to the app, so fields that go on after Return use it.
+- Gboard sends a held Backspace as single ones, 50 ms apart from the first on, and their key events say nothing of a repeat. Only a real keyboard's do (`repeatCount`). `DeletePace.kt` tells them apart by the time.
 - A letter is handled at once, but a key event waits its turn, so Return could overtake a Backspace. `KeyboardOrder.kt` puts them in order for every field.
 
 ### Focus events

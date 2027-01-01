@@ -12,15 +12,17 @@ export type { EntryRow } from './useCardEntryState';
  * and goes along, as on a task list; so a list passes `active.key` as its `editing` and renders `editor` in
  * that row, unkeyed.
  */
-export function useCardEntry(session: BoardSession, { onActiveFocus }: {
+export function useCardEntry(session: BoardSession, { onActiveFocus, onDelete }: {
   accent: string;
   labels: readonly Label[];
   /** The active field reported focus (the board closes its search then). */
   onActiveFocus?: () => void;
   /** iOS: the (i) of an edited card. Here every row has the board's own. */
   onInfo?: (card: string) => void;
+  /** Backspace in a card's emptied title: asks whether to delete it. */
+  onDelete?: (card: string) => void;
 }) {
-  return useCardEntryState(session, { onActiveFocus });
+  return useCardEntryState(session, { onActiveFocus, onDelete });
 }
 
 export type CardEntry = ReturnType<typeof useCardEntry>;
@@ -40,6 +42,6 @@ export function CardTitle({ row, columnTitle, editing: { drafts, field, title, a
     <EditableTitle uid={row.key} initialTitle={title} drafts={drafts} around={around} onType={onType}
       label={(row.card ? 'Edit card title in ' : 'New card title in ') + columnTitle}
       blocked={field.blocked} registerField={field.registerField} onSubmitTitle={field.submitTitle} onBlurTitle={field.blurTitle}
-      onFocusTitle={field.focusTitle} onBackspaceEmpty={field.backspaceEmpty} />
+      onFocusTitle={field.focusTitle} onBackspaceEmpty={field.backspaceEmpty} onAskDelete={field.askDelete} />
   );
 }

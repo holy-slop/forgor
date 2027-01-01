@@ -30,6 +30,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -71,6 +72,10 @@ data class TitleFieldProps(
   val above: MutableState<List<RowAbove>> = mutableStateOf(emptyList()),
   val next: MutableState<List<RowAbove>> = mutableStateOf(emptyList()),
   val kept: MutableState<List<RowAbove>> = mutableStateOf(emptyList()),
+  val stored: MutableState<String> = mutableStateOf(""),
+  val isKept: MutableState<Boolean> = mutableStateOf(false),
+  /** Backspace in an emptied row reports `ask` instead of deleting it. */
+  val asks: MutableState<Boolean> = mutableStateOf(false),
   val autoFocus: MutableState<Boolean> = mutableStateOf(false),
   /** Where JavaScript reads [TitleLines.pending], without waiting for the events. */
   val typed: MutableState<ObservableState?> = mutableStateOf(null),
@@ -96,6 +101,9 @@ class TitleFieldView(context: Context, appContext: AppContext) :
   private val field = TextFieldState()
   private val lines = TitleLines(SystemClock::uptimeMillis) { onTitle(it) }
 
+  /** A real keyboard's Backspace is held. */
+  private var isRepeat = false
+
   /** The row's own title while the user is already typing the next one. */
   private var shown by mutableStateOf<String?>(null)
 
@@ -110,7 +118,7 @@ class TitleFieldView(context: Context, appContext: AppContext) :
   @OptIn(ExperimentalFoundationApi::class)
   private val input = InputTransformation {
     if (changes.changeCount > 0) {
-      lines.edited(asCharSequence().toString(), selectedIn(originalText, originalSelection.min, originalSelection.max))?.let { hold(it) }
+      lines.edited(asCharSequence().toString(), selectedIn(originalText, originalSelection.min, originalSelection.max), isRepeat)?.let { hold(it) }
       publish()
     } else if (length == ZWSP.length && lines.isBlank) {
       // In front of the placeholder Backspace would find nothing to delete.
@@ -135,7 +143,8 @@ class TitleFieldView(context: Context, appContext: AppContext) :
     val move = props.move.value
     val isMoved = move > lines.move
     if (isMoved && lines.move >= 0) moves.intValue++
-    val text = props.run { lines.name(move, line.value, uid.value, title.value, above.value, next.value, kept.value) }
+    lines.asks = props.asks.value
+    val text = props.run { lines.name(move, line.value, uid.value, title.value, above.value, next.value, kept.value, isKept.value, stored.value) }
     if (text != null) {
       field.edit { hold(text, if (isMoved) 0 else length - selection.max) }
       // Otherwise a hardware keyboard could bring back the title of another row.
@@ -194,7 +203,11 @@ class TitleFieldView(context: Context, appContext: AppContext) :
         state = field,
         modifier = ModifierRegistry.applyModifiers(props.modifiers.value, appContext, this@Content, globalEventDispatcher)
           .focusRequester(focus)
-          .onFocusChanged { lines.focused(it.isFocused) },
+          .onFocusChanged { lines.focused(it.isFocused) }
+          .onPreviewKeyEvent {
+            isRepeat = it.nativeKeyEvent.repeatCount > 0
+            false
+          },
         inputTransformation = input,
         textStyle = style,
         // "Go" is the only action Compose leaves to us: Next and Done move or drop the focus. It is also the

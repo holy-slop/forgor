@@ -92,7 +92,7 @@ jest.mock('../titleLines', () => {
 });
 
 /** The title that the field showed in a row when the user left it, unless it was blank. */
-let mockSeen: { lines: TitleLines; id: string; title: string; isOpen?: boolean }[] = [];
+let mockSeen: { lines: TitleLines; id: string; title: string; isOpen?: boolean; isDeleted?: boolean }[] = [];
 const mockUidOf = ({ lines, id }: { lines: TitleLines; id: string }) => lines['made'].get(id) ?? id;
 
 /** The rows of the board on the screen. */
@@ -116,8 +116,10 @@ jest.mock('../../smart/sections', () => {
 interface Row {
   id: string;
   title: string;
-  /** The title it has if the one typed is left blank. */
+  /** The title it has stored. None: it is new. */
   saved: string;
+  /** It has subtasks, so Backspace doesn't delete it. */
+  isKept: boolean;
   isNextHere: boolean;
   staysHere: boolean;
   /** `null` in a list: rows the field knows nothing about. */
@@ -143,8 +145,13 @@ class NativeField {
   /** The props JavaScript has sent, which take a moment to arrive. */
   private waiting?: TitleFieldProps;
   private isMounted = false;
+  /** The last key was a Backspace, and it is held. */
+  private wasBackspace = false;
+  private isHeld = false;
   /** Backspaces into a row the field doesn't know. */
   ignored = 0;
+  /** Backspaces in a card's emptied title. */
+  asked = 0;
   private readonly lines = mockLines;
   constructor(private readonly trace: string[]) {
     trace.push('field');
@@ -176,7 +183,7 @@ class NativeField {
     this.isStuck = false;
   }
 
-  private name(place: Place, uid: string, title: string, around: [RowAbove[], RowAbove[], RowAbove[]]): string | undefined {
+  private name(place: Place, uid: string, title: string, around: [RowAbove[], RowAbove[], RowAbove[]], isKept: boolean, stored: string): string | undefined {
     const isNew = place.move !== this.named.move || place.line !== this.named.line;
     const isMove = place.move > this.place.move;
     if (isMove && this.place.move >= 0) {
@@ -193,20 +200,21 @@ class NativeField {
     const before = this.text;
     let row = this.row;
     if (isMove || !row || (row.id !== uid && !row.id.startsWith('+'))) {
-      row = { id: uid, title, saved: title, isNextHere: true, staysHere: true, above: [] };
+      row = { id: uid, title, saved: stored, isKept, isNextHere: true, staysHere: true, above: [] };
       this.goTo(place, row);
     } else if (isNew) {
       // Right after Return, what is typed belongs behind the title. Any other row has its whole title here.
       if (row.id === `+${place.move}.${place.line}`) row.title = title + row.title;
       else if (row.title === this.arrived) row.title = title;
       row.id = uid;
-      row.saved = title;
+      row.saved = stored;
       this.arrived = title;
     }
+    row.isKept = isKept;
     const known = new Map<string, Row>([[uid, row]]);
-    const rowsOf = (list: RowAbove[]) => list.map(({ uid: id, title: saved, isNextHere, staysHere }) => {
+    const rowsOf = (list: RowAbove[]) => list.map(({ uid: id, title: saved, isNextHere, staysHere, isKept: isParent }) => {
       if (id === null) return null;
-      if (!known.has(id)) known.set(id, { id, title: saved, saved, isNextHere, staysHere, above: [] });
+      if (!known.has(id)) known.set(id, { id, title: saved, saved, isKept: isParent, isNextHere, staysHere, above: [] });
       return known.get(id)!;
     });
     [row.above, row.next, row.kept] = around.map(rowsOf);
@@ -228,12 +236,20 @@ class NativeField {
       }
       return this.held;
     }
-    if (raw === '' && this.text === '') return this.up(this.row);
+    if (raw === '' && this.text === '') return this.backspace(this.row);
     if (typed !== this.text) {
       this.row.title = typed;
       this.tell('text');
     }
     return raw === '' ? this.held : undefined;
+  }
+  private backspace(from: Row): string {
+    if (!from.saved.trim()) return this.up(from);
+    if (this.isHeld || from.isKept) return this.held;
+    if (!this.props.asks) return this.up(from);
+    this.asked++;
+    this.tell('ask');
+    return this.held;
   }
   private up(from: Row): string {
     const to = from.above.at(-1);
@@ -243,6 +259,7 @@ class NativeField {
       return this.held;
     }
     this.tell('up', to?.id);
+    if (from.saved.trim()) mockSeen.push({ lines: this.lines, id: from.id, title: '', isDeleted: true });
     from.title = from.saved;
     if (to) {
       to.above = from.above.slice(0, -1);
@@ -268,7 +285,7 @@ class NativeField {
       from.saved = from.title;
       if (from.kept!.at(-1) === from) from.above = from.kept!.slice(0, -1);
       for (const above of from.above) if (above) above.next = above.kept = undefined;
-      row = { id: `+${move}.${line + 1}`, title: '', saved: '', isNextHere: true, staysHere: true, above: from.next! };
+      row = { id: `+${move}.${line + 1}`, title: '', saved: '', isKept: false, isNextHere: true, staysHere: true, above: from.next! };
       row.next = row.kept = [...from.kept!, row];
     }
     this.goTo({ move, line: line + 1 }, row);
@@ -297,16 +314,18 @@ class NativeField {
   }
   update(props: TitleFieldProps) {
     this.props = props;
-    const { move, line, uid, title, above, next, kept } = props;
+    const { move, line, uid, title, above, next, kept, isKept, stored } = props;
     const written = [above, next, kept].map(list =>
-      list.map(r => r.uid === null ? '?' : `${nameOf(r.uid)}~${r.title}~${+r.isNextHere}${+r.staysHere}`).join(';'));
-    this.call(['name', move, line, nameOf(uid), title, ...written], () => this.name({ move, line }, uid, title, [above, next, kept]));
+      list.map(r => r.uid === null ? '?' : `${nameOf(r.uid)}~${r.title}~${+r.isNextHere}${+r.staysHere}${+r.isKept}`).join(';'));
+    this.call(['name', move, line, nameOf(uid), title, ...written, +isKept, stored], () => this.name({ move, line }, uid, title, [above, next, kept], isKept, stored));
   }
   key(key: string) {
+    this.isHeld = key === '_' && this.wasBackspace;
+    this.wasBackspace = key === '<' || key === '_';
     if (key === '|') return this.call(['go'], () => this.go());
     // "~": the keyboard corrects the last word.
-    const raw = key === '<' ? backspace(this.holds) : key === '~' ? this.holds.replace(/[^\s\u200B]+$/, 'fix') : this.holds + (PASTES[key] ?? key);
-    this.call(['raw', raw.replace(ZWSP, '.').replaceAll('\r', '\\r').replaceAll('\n', '\\n')], () => {
+    const raw = this.wasBackspace ? backspace(this.holds) : key === '~' ? this.holds.replace(/[^\s\u200B]+$/, 'fix') : this.holds + (PASTES[key] ?? key);
+    this.call([key === '_' ? 'held' : 'raw', raw.replace(ZWSP, '.').replaceAll('\r', '\\r').replaceAll('\n', '\\n')], () => {
       this.holds = raw;
       return this.edited(raw);
     });
@@ -504,7 +523,7 @@ const Scheduled = (props: ScreenProps) => <Smart {...props} route="smart:Schedul
 function Board({ source, hands }: ScreenProps) {
   const session = (source as unknown as { board: BoardSession }).board;
   const { columns } = useSyncExternalStore(session.subscribe, session.getSnapshot);
-  const entry = useCardEntry(session, { accent: '', labels: [] });
+  const entry = useCardEntry(session, { accent: '', labels: [], onDelete: () => {} });
   const rows = columns.flatMap(entry.rows);
   useImperativeHandle(hands, () => ({
     tap: uid => { const row = rows.find(r => r.key === uid); if (row?.card) entry.edit(row.card); },
@@ -533,6 +552,8 @@ interface Options {
 
 /** The Backspaces of the last run into a row the field didn't know. */
 let ignored = 0;
+/** How often it asked whether to delete a card. What is typed then counts only if it comes before the question. */
+let asked = 0;
 /** Where the last run stored something else than the field had shown. */
 let unlike = '';
 /** The drafts and pins that it left for deleted reminders, and the notices. */
@@ -542,7 +563,7 @@ let edited = 0;
 
 /**
  * Types `keys` and gives the stored titles, a subtask's with a ">". A capital taps that row, `|` is Return,
- * `<` Backspace, `~` a correction by the keyboard, `+` the add button, and see `PASTES`. A last `!` leaves the screen, a last
+ * `<` Backspace, `_` the same a moment later, as of a held key, `~` a correction by the keyboard, `+` the add button, and see `PASTES`. A last `!` leaves the screen, a last
  * `#` the app, before JavaScript hears of the keys it doesn't know yet. `-B` deletes that row, as a sync does,
  * and `,` lets JavaScript hear of the keys so far, and its answer reach the field only at a `;`.
  */
@@ -552,6 +573,7 @@ async function type(keys: string, speed: Speed, { rows = SHORT, Screen = List, l
   mockSeen = [];
   mockPins = [];
   ignored = 0;
+  asked = 0;
   const { sources, removed, remove, ...screen } = await (Screen === Board ? openBoard : openList)(rows);
   const hands = { current: {} as Hands };
   let background = () => {};
@@ -618,6 +640,8 @@ async function type(keys: string, speed: Speed, { rows = SHORT, Screen = List, l
       mockField.key(key);
       ignored += mockField.ignored;
       mockField.ignored = 0;
+      asked += mockField.asked;
+      mockField.asked = 0;
       if (speed === 'instant') await settle();
       else if (speed !== 'stalled') {
         if (speed(3) === 0) await deliver(1 + speed(4));
@@ -640,7 +664,10 @@ async function type(keys: string, speed: Speed, { rows = SHORT, Screen = List, l
   const tasks = sources.flatMap(s => Object.values(s.getSnapshot().ui.tasks));
 
   const expected = new Map(rows.map(([uid, title]) => [uid, title]));
-  for (const seen of mockSeen) expected.set(mockUidOf(seen), seen.title);
+  for (const seen of mockSeen) {
+    if (seen.isDeleted) expected.delete(mockUidOf(seen));
+    else expected.set(mockUidOf(seen), seen.title);
+  }
   for (const uid of removed) expected.delete(uid);
   const list = (titles: Iterable<[string, string]>) => [...titles].map(([uid, title]) => `${nameOf(uid)}: ${title}`).sort().join(', ');
   const [shown, stored] = [list(expected), list(tasks.map(t => [t.uid, t.title]))];
@@ -659,11 +686,18 @@ const FIXED: [what: string, keys: string, stored: string][] = [
   ['two letters off', 'P|<<<', others('Parent', '>S', 'Beta', 'Gamma')],
   ['one letter off and another on', 'P|<<x', others('Parent', '>Sux', 'Beta', 'Gamma')],
   ['the letter that was there in the guess', 'P|<<t', others('Parent', '>Sut', 'Beta', 'Gamma')],
-  ['through the subtask into the parent', 'P|<<<<<<y', others('Pareny', '>Sub', 'Beta', 'Gamma')],
+  ['through the subtask, which goes, into the parent', 'P|<<<<<<y', others('Pareny', 'Beta', 'Gamma')],
   ['back into a subtask, then a Return', 'P|<<|m', others('Parent', '>Su', '>m', 'Beta', 'Gamma')],
   // The blank row that the tap has left stays for a moment, but Backspace doesn't lead there.
-  ['past a blank row that a tap has left', 'P|B<<<<<x', others('Parent', '>Subx', 'Beta', 'Gamma')],
-  ['back through a new row', 'B|x|<<<y', others('Parent', '>Sub', 'Betay', 'Gamma', 'x')],
+  ['past a blank row that a tap has left', 'P|B<<<<<x', others('Parent', '>Subx', 'Gamma')],
+  ['back through a new row, which goes', 'B|x|<<<y', others('Parent', '>Sub', 'Betay', 'Gamma')],
+  ['two emptied reminders', 'C<<<<<<<<<<<x', others('Parent', '>Subx')],
+  ['the first reminder', 'P<<<<<<<x', others('Parent', '>Sub', 'Beta', 'Gamma').replace('Parent', 'x')],
+  ['an emptied reminder that is left', 'B<<<<C', others('Parent', '>Sub', 'Beta', 'Gamma')],
+  ['typing in an emptied one', 'B<<<<x', others('Parent', '>Sub', 'x', 'Gamma')],
+  ['a held Backspace', 'C<__________', others('Parent', '>Sub', 'Beta', 'Gamma')],
+  ['a held Backspace, and another', 'C<_____<x', others('Parent', '>Sub', 'Betax')],
+  ['a held Backspace from a new row', 'C|<__________<x', others('Parent', '>Sub', 'Betax')],
   ['a letter deleted in the row above', 'C|<<', others('Parent', '>Sub', 'Beta', 'Gamm')],
   ['down, up and down again', 'Bq|<<<|m', others('Parent', '>Sub', 'Bet', 'Gamma', 'm')],
   // A tap is no answer to a Return.
@@ -703,19 +737,19 @@ const MORE: [what: string, keys: string, stored: string, options: Options][] = [
   ['All: and a letter', 'P|<<x', others('Parenx', '>Sub', 'Beta', 'Gamma'), { Screen: All }],
   ['All: down, up and down again', 'P|<x|y', others('Parentx', '>Sub', 'Beta', 'Gamma', 'y'), { Screen: All }],
   // Once it is left, the new row is below the subtasks here, too.
-  ['All: back through a new row', 'P|x|<<<y', others('Parent', '>Suby', 'Beta', 'Gamma', 'x'), { Screen: All }],
-  ['All: back through one without subtasks above', 'B|x|<<<y', others('Parent', '>Sub', 'Betay', 'Gamma', 'x'), { Screen: All }],
+  ['All: back through a new row', 'P|x|<<<y', others('Parent', '>Suby', 'Beta', 'Gamma'), { Screen: All }],
+  ['All: back through one without subtasks above', 'B|x|<<<y', others('Parent', '>Sub', 'Betay', 'Gamma'), { Screen: All }],
   ['All: a tap after a letter', 'P|xC', others('Parent', '>Sub', 'Beta', 'Gamma', 'x'), { Screen: All }],
   ['All: emoji', 'P|<<z', 'Beta, Pay z, >Renew', { Screen: All, rows: PAY }],
 ];
 /** In a flat list nobody knows yet what is above a row that has been left. So the last Backspace here does nothing. */
 const FLAT = [['A', 'aa', '', 'Test', TODAY], ['B', 'bb', '', 'Test', TODAY], ['C', 'cc', '', 'Test', TODAY]];
-const REFUSED: [what: string, keys: string, stored: string][] = [
-  // On time "milk" has its title again as soon as Backspace goes on out of it, and here with the Return.
-  ['a Return on the emptied title of a new row', 'B|milk|<<<<<<|egg|ham', 'aa, bb, cc, egg, ham, milk'],
-  ['a Return on the emptied title of an old row', 'C|<<<<|egg|ham', 'aa, bb, cc, egg, ham'],
-  ['a Return in a new row', 'C<<<q|<|egg|ham', 'aa, bbq, cc, egg, ham'],
-  ['a Return on what was typed and deleted again after it', 'B|milk|<<<<<<x<|egg', 'aa, bb, cc, egg, milk'],
+const REFUSED: [what: string, keys: string, stored: string, onTime?: string][] = [
+  // On time Backspace deletes it, and here it did nothing, so the title comes back with the Return.
+  ['a Return on the emptied title of a new row', 'B|milk|<<<<<<|egg|ham', 'aa, bb, cc, egg, ham, milk', 'aa, bb, cc, egg, ham'],
+  ['a Return on the emptied title of an old row', 'C|<<<<|egg|ham', 'aa, bb, cc, egg, ham', 'aa, bb, egg, ham'],
+  ['a Return in a new row', 'C<<<q|<|egg|ham', 'aa, bbq, egg, ham'],
+  ['a Return on what was typed and deleted again after it', 'B|milk|<<<<<<x<|egg', 'aa, bb, cc, egg, milk', 'aa, bb, cc, egg'],
 ];
 /** Two columns. Backspace doesn't lead out of one, and in its first card ends editing. */
 const COLUMNS = [['P', 'Parent', 'x'], ['S', 'Sub', 'x'], ['B', 'Beta', 'y'], ['C', 'Gamma', 'y']];
@@ -723,9 +757,8 @@ const CARDS: [what: string, keys: string, stored: string][] = [
   ['a new card', 'P|x', others('Parent', 'Sub', 'Beta', 'Gamma', 'x')],
   ['words with their Returns', 'Bz|egg|ham', others('Parent', 'Sub', 'Betaz', 'Gamma', 'egg', 'ham')],
   ['back into the card above', 'P|<x', others('Parentx', 'Sub', 'Beta', 'Gamma')],
-  ['back through a new card', 'B|x|<<<y', others('Parent', 'Sub', 'Betay', 'Gamma', 'x')],
   ['into a new card and on', 'B|x|<y|z', others('Parent', 'Sub', 'Beta', 'Gamma', 'xy', 'z')],
-  ['out of the first card of a column', 'B<<<<<x', others('Parent', 'Sub', 'Beta', 'Gamma')],
+  ['a held Backspace asks nothing', 'B<<<___', others('Parent', 'Sub', 'Beta', 'Gamma')],
   ['a tap in another column', 'P|xBy', others('Parent', 'Sub', 'Betay', 'Gamma', 'x')],
   ['the add button', 'B|x+y|z', others('Parent', 'Sub', 'Beta', 'Gamma', 'x', 'y', 'z')],
   ['Return in a blank card, and the add button', 'B||+y', others('Parent', 'Sub', 'Beta', 'Gamma', 'y')],
@@ -744,7 +777,7 @@ const PASTED: [what: string, keys: string, stored: string, options?: Options][] 
   ['into the row above, after Backspace', 'B1<3', others('Parent', '>Sub', 'Bet' + 'aw', 'Gamma', 'm', 'n', 'o')],
   ['two in a row', 'C32', others('Parent', '>Sub', 'Beta', 'Gamma', 'm', 'n', 'ok', 'l')],
   ['a word with its Return', 'B12', others('Parent', '>Sub', 'Betaw', 'Gamma', 'k', 'l')],
-  ['back up through them', 'B3<<<<x', others('Parent', '>Sub', 'Beta', 'Gamma', 'mx', 'n')],
+  ['back up through them', 'B3<<<<x', others('Parent', '>Sub', 'Beta', 'Gamma', 'mx')],
   ['a tap right after', 'B3Cy', others('Parent', '>Sub', 'Beta', 'Gammay', 'm', 'n', 'o')],
   ['leaving the screen', 'P3!', others('Parent', '>Sub', 'Beta', 'Gamma', 'm', 'n', 'o')],
   ['leaving the app', 'P3#', others('Parent', '>Sub', 'Beta', 'Gamma', 'm', 'n', 'o')],
@@ -797,9 +830,9 @@ describe('stores the same however late JavaScript is', () => {
   });
 
   for (const Screen of [Today, Scheduled]) {
-    test.each(REFUSED)(`${Screen.name}, after a Backspace that did nothing, %s: %s`, async (_what, keys, stored) => {
+    test.each(REFUSED)(`${Screen.name}, after a Backspace that did nothing, %s: %s`, async (_what, keys, stored, onTime = stored) => {
       const options = { Screen, rows: FLAT };
-      expect(await type(keys, 'instant', options)).toBe(stored);
+      expect(await type(keys, 'instant', options)).toBe(onTime);
       expect(await type(keys, 'stalled', options)).toBe(stored);
       expect(ignored).toBeGreaterThan(0);
       expect(unlike).toBe('');
@@ -808,7 +841,7 @@ describe('stores the same however late JavaScript is', () => {
         for (let to = from; to <= keys.length; to++) {
           const late = keys.slice(0, from) + ',' + keys.slice(from, to) + ';' + keys.slice(to);
           const got = await type(late, 'stalled', options);
-          if (got !== stored || unlike) different.push(`${late}: ${got} ${unlike}`);
+          if (![stored, onTime].includes(got) || unlike) different.push(`${late}: ${got} ${unlike}`);
         }
       }
       expect(different).toEqual([]);
@@ -875,10 +908,11 @@ describe('stores the same however late JavaScript is', () => {
       keys += ['', '', '!', '#'][random(4)];
       tried.add(keys);
       const instant = await type(keys, 'instant', options);
+      const wasAsked = asked > 0;
       const check = (speed: string, late: string) => {
         // When a sync comes, and what the field knew of the rows above, can change what is typed where.
         // But it is always stored where the field showed it.
-        const isSame = canDiffer || ignored || late === instant;
+        const isSame = canDiffer || ignored || wasAsked || asked || late === instant;
         // Nor may it be fewer reminders.
         const isFewer = late.split(', ').length < instant.split(', ').length &&
           !Object.values(CAN_LOSE).some(isAccepted => isAccepted(keys, name, speed));
@@ -980,7 +1014,7 @@ test('Today: a new row goes to its own place once it is left, so Backspace out o
   const rows = [['A', 'Alpha', '', 'Test', TODAY], ['B', 'Beta', '', 'Test', TODAY], ['C', 'Gamma', '', 'Test', TODAY]];
   // Due like the others, that is where it was typed: after Beta, as in its list.
   const options = { Screen: Today, rows };
-  expect(await type('B|x|<<<y', 'instant', options)).toBe('Alpha, Betay, Gamma, x');
+  expect(await type('B|x|<<<y', 'instant', options)).toBe('Alpha, Betay, Gamma');
   // The field stays in the emptied row, and shows that.
   for (const keys of ['B|x|<<<y', 'B|x,;|<<<y']) {
     expect(await type(keys, 'stalled', options)).toBe('Alpha, Beta, Gamma, y');
@@ -988,7 +1022,18 @@ test('Today: a new row goes to its own place once it is left, so Backspace out o
     expect(unlike).toBe('');
   }
   // The screen shows that place by now.
-  expect(await type('B|x|,;<<<y', 'stalled', options)).toBe('Alpha, Betay, Gamma, x');
+  expect(await type('B|x|,;<<<y', 'stalled', options)).toBe('Alpha, Betay, Gamma');
+});
+
+test('Backspace in the emptied title of a card asks, unless the user has typed on', async () => {
+  const options = { Screen: Board, rows: COLUMNS };
+  for (const keys of ['B<<<<<x', 'B|<<<<<<x']) {
+    // It comes back at once, and the keyboard goes.
+    expect(await type(keys, 'instant', options)).toBe(others('Parent', 'Sub', 'Beta', 'Gamma'));
+    expect(await type(keys, 'stalled', options)).toBe(others('Parent', 'Sub', 'Gamma', 'x'));
+    expect(asked).toBe(1);
+    expect(unlike).toBe('');
+  }
 });
 
 test('a late Backspace leaves editing in the row tapped meanwhile', async () => {
@@ -1005,7 +1050,7 @@ test('Return on an emptied title ends editing, also when a sync has deleted that
 });
 
 test('All: Backspace out of a row from the add button waits for JavaScript, and no letter is lost', async () => {
-  expect(await type('+t|<<<x', 'instant', { Screen: All })).toBe(others('Parent', '>Sub', 'Beta', 'Gammax', 't'));
+  expect(await type('+t|<<<x', 'instant', { Screen: All })).toBe(others('Parent', '>Sub', 'Beta', 'Gammax'));
   // The field stays in the emptied row, and shows that.
   expect(await type('+t|<<<x', 'stalled', { Screen: All })).toBe(others('Parent', '>Sub', 'Beta', 'Gamma', 'x'));
   expect(ignored).toBe(1);

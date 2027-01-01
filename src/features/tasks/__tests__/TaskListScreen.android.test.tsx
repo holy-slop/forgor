@@ -251,6 +251,31 @@ describe('typing', () => {
     expect(field()).toMatchObject({ uid: 'rent', title: 'Pay rent' });
   });
 
+  test('Backspace in an emptied reminder deletes it, and the field knows which stay', async () => {
+    await show();
+    await edit('train');
+    expect(field()).toMatchObject({ isKept: false, asks: false });
+    await send('text', '');
+    await send('up', '', { to: 'hotel' });
+    expect(rows()).toEqual(['trip', '>hotel', 'rent', 'milk']);
+    expect(ui().editingUid).toBe('hotel');
+    expect(field().above).toEqual([expect.objectContaining({ uid: 'trip', isKept: true })]);
+    await screen.press('title-trip');
+    await send('focus', 'Plan trip');
+    expect(field().isKept).toBe(true);
+    // Folded as well.
+    await screen.back();
+    await screen.press('disclosure-trip');
+    await screen.press('title-trip');
+    expect(field().isKept).toBe(true);
+    // A subtask that the field hasn't heard of: nothing goes.
+    await send('text', '');
+    await send('up');
+    expect(rows()).toEqual(['trip', 'rent', 'milk']);
+    expect(field().uid).toBe('trip');
+    expect(tasks().trip.title).toBe('Plan trip');
+  });
+
   test('the field knows the rows that Backspace can reach', async () => {
     await show();
     await edit('train');
@@ -328,7 +353,7 @@ describe('typing', () => {
     expect(fields()).toHaveLength(1);
   });
 
-  test('an existing reminder that is left empty keeps its title, also after the window has lost the focus', async () => {
+  test('an existing reminder that is emptied keeps its title until Backspace leaves it, also after the window has lost the focus', async () => {
     const { loseFocus } = watchApp();
     await show();
     await edit('rent');
@@ -339,7 +364,7 @@ describe('typing', () => {
     expect(tasks().rent.title).toBe('Pay the rent');
     await send('up', '', { to: 'train' });
     expect(ui().editingUid).toBe('train');
-    expect(tasks().rent.title).toBe('Pay the rent');
+    expect(tasks().rent).toBeUndefined();
   });
 
   describe('a new row that the window losing the focus has stored', () => {
@@ -391,7 +416,7 @@ describe('typing', () => {
       await send('focus', 'Call');
       await send('text', '');
       await send('up', '', { to: 'rent' });
-      expect(tasks()[uid].title).toBe('Call');
+      expect(tasks()[uid]).toBeUndefined();
     });
 
     /** As a sync does it. */

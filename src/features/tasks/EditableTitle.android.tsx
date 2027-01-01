@@ -21,7 +21,7 @@ const ALONE = rowsAround([], {}, 'row');
  * letters typed before JavaScript has made the next row are in it when the row comes.
  */
 export const EditableTitle = memo(function EditableTitle(props: EditableTitleProps) {
-  const { around = ALONE, blocked, drafts, initialTitle, label, onBackspaceEmpty, onBlurTitle, onFocusTitle, onSubmitTitle, uid } = props;
+  const { around = ALONE, blocked, drafts, initialTitle, label, onAskDelete, onBackspaceEmpty, onBlurTitle, onFocusTitle, onSubmitTitle, uid } = props;
   // `lines` knows the row at once, but it must not be rendered before the app's own `uid` for it. So no
   // `useSyncExternalStore` here, which would be the first to render.
   const [, update] = useReducer((count: number) => count + 1, 0);
@@ -48,6 +48,11 @@ export const EditableTitle = memo(function EditableTitle(props: EditableTitlePro
         drafts.set(id, '');
         return onBackspaceEmpty(id, to);
       },
+      ask: (id, n) => {
+        // Not once the user has typed on.
+        const isLast = (typed.value?.at(-1)?.n ?? n) === n;
+        if (isLast && !blocked?.()) onAskDelete?.(id);
+      },
       focus: id => onFocusTitle(id),
       leave: (id, title) => onBlurTitle(id, title),
       write,
@@ -66,6 +71,9 @@ export const EditableTitle = memo(function EditableTitle(props: EditableTitlePro
         above={around.above}
         next={around.next}
         kept={around.kept}
+        stored={around.stored}
+        isKept={around.isKept}
+        asks={!!onAskDelete}
         autoFocus={autoFocus}
         typed={typed}
         textStyle={TITLE_TEXT}

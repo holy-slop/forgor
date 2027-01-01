@@ -29,6 +29,7 @@ export function useBoardScreen({ session, meta, onOpen, sync }: BoardProps) {
   // it, then the search closes (the rows it narrowed would misplace a new card).
   const entry = useCardEntry(session, {
     accent, labels, onActiveFocus: () => setSearch(undefined), onInfo: id => onOpen(session.boardId, id),
+    onDelete: id => removal.ask(id, 'Delete'),
   });
   const { prefs, setPrefs, view, selected } = useBoardPrefs(session, meta, columns, notify);
   const { current, target, layout } = useColumnPages(columns, view, selected);

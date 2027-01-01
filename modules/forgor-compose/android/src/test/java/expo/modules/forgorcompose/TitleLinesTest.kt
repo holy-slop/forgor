@@ -7,8 +7,8 @@ import org.junit.Test
 private val Unknown = RowAbove()
 
 /** "Milk" is the title and, in lower case, the uid. */
-private fun row(title: String, isNextHere: Boolean = true, staysHere: Boolean = true) =
-  RowAbove(title.lowercase(), title, isNextHere, staysHere)
+private fun row(title: String, isNextHere: Boolean = true, staysHere: Boolean = true, isKept: Boolean = false) =
+  RowAbove(title.lowercase(), title, isNextHere, staysHere, isKept)
 
 /** A field as the keyboard sees it, with the caret always at the end. */
 private class Field(title: String = "", vararg above: RowAbove) {
@@ -40,8 +40,9 @@ private class Field(title: String = "", vararg above: RowAbove) {
     write(lines.edited(text))
   }
 
-  fun type(keys: String) = keys.forEach {
-    now += 60
+  /** [pause]: between the keys. */
+  fun type(keys: String, pause: Long = 300) = keys.forEach {
+    now += pause
     when (it) {
       '<' -> raw(holds.dropLast(1))
       '|' -> go()
@@ -268,13 +269,76 @@ class TitleLinesTest {
   }
 
   @Test
-  fun `an emptied row keeps its title when Backspace leaves it`() {
+  fun `Backspace deletes an emptied row, and goes up from it as from a new one`() {
     val field = Field("Ab", row("Call"))
     field.type("<<<|")
     assertEquals(listOf("0.0 up ab '' to call", "0.1 return call 'Call'"), field.take().takeLast(2))
     // Up into the new row, "Call" and no further than that is known.
     field.type("<")
     assertEquals("Call", field.holds)
+  }
+
+  @Test
+  fun `but not one with subtasks, and Return there ends editing`() {
+    val field = Field("", row("Call"), row("Ab", isKept = true))
+    field.type("<<<<<")
+    assertEquals(listOf("0.0 up new '' to ab", "0.1 text ab 'A'", "0.1 text ab ''"), field.take())
+    assertEquals(ZWSP, field.holds)
+    field.type("x<|")
+    assertEquals("0.1 return ab ''", field.take().last())
+    // JavaScript says so of the row it names.
+    field.lines.name(1, 0, "ab", "Ab", listOf(row("Call")), emptyList(), emptyList(), isKept = true)
+    field.take()
+    field.type("<<<")
+    assertEquals("1.0 text ab ''", field.take().last())
+    field.lines.name(1, 0, "ab", "Ab", listOf(row("Call")), emptyList(), emptyList(), isKept = false)
+    field.type("<")
+    assertEquals("Call", field.holds)
+  }
+
+  @Test
+  fun `a held Backspace stops in the emptied row, and the next press deletes it`() {
+    val field = Field("", row("Call"), row("Ab"))
+    field.type("<<<<<<<<", pause = 50)
+    assertEquals(listOf("0.0 up new '' to ab", "0.1 text ab 'A'", "0.1 text ab ''"), field.take())
+    // One that comes late is still part of it.
+    field.type("<", pause = 200)
+    assertEquals(emptyList<String>(), field.take())
+    field.type("<")
+    assertEquals(listOf("0.1 up ab '' to call"), field.take())
+    assertEquals("Call", field.holds)
+  }
+
+  @Test
+  fun `a key that a real keyboard says is held deletes nothing either`() {
+    val field = Field("A", row("Call"))
+    field.type("<")
+    field.now += 500
+    assertEquals(ZWSP, field.lines.edited("", isRepeat = true))
+    assertEquals(listOf("0.0 text a ''"), field.take())
+  }
+
+  @Test
+  fun `a field that starts in an emptied row knows that it isn't new`() {
+    val field = Field()
+    field.lines.name(1, 0, "ab", "", listOf(row("Call")), emptyList(), emptyList(), isKept = true, stored = "Ab")
+    field.take()
+    field.type("<")
+    assertEquals(emptyList<String>(), field.take())
+  }
+
+  @Test
+  fun `a card stays, and JavaScript asks`() {
+    val field = Field("Ab", row("Call"))
+    field.lines.asks = true
+    field.type("<<<")
+    assertEquals(ZWSP, field.holds)
+    assertEquals("0.0 ask ab ''", field.take().last())
+    // A new one goes at once.
+    val new = Field("", row("Call"))
+    new.lines.asks = true
+    new.type("<")
+    assertEquals("Call", new.holds)
   }
 
   @Test

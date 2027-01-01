@@ -10,11 +10,11 @@ import org.junit.Test
  * the same answers and events. After a change to both, run that test with `UPDATE_TITLE_CASES=1`.
  */
 class TitleCasesTest {
-  /** "uid~title~10": a new row shows right below it, and doesn't stay there. "?": more rows. */
+  /** "uid~title~100": a new row shows right below it, and doesn't stay there; it has no subtasks. "?": more rows. */
   private fun rows(written: String) = written.split(';').filter { it.isNotEmpty() }.map { row ->
     if (row == "?") return@map RowAbove()
     val (uid, title, flags) = row.split('~')
-    RowAbove(uid, title, flags[0] == '1', flags[1] == '1')
+    RowAbove(uid, title, flags[0] == '1', flags[1] == '1', flags[2] == '1')
   }
 
   @Test
@@ -36,9 +36,12 @@ class TitleCasesTest {
         holds = ""
         continue
       }
-      now += 60
       when (words[0]) {
-        "name" -> lines.name(words[1].toInt(), words[2].toInt(), words[3], words[4], rows(words[5]), rows(words[6]), rows(words[7]))
+        "raw", "go" -> now += 300
+        "held" -> now += 50
+      }
+      when (words[0]) {
+        "name" -> lines.name(words[1].toInt(), words[2].toInt(), words[3], words[4], rows(words[5]), rows(words[6]), rows(words[7]), words[8] == "1", words[9])
         "focus" -> null.also { lines.focused(true) }
         "go" -> lines.go()
         else -> words[1].replace(".", ZWSP).replace("\\r", "\r").replace("\\n", "\n").let { holds = it; lines.edited(it) }

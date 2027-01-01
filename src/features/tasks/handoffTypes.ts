@@ -37,10 +37,13 @@ export interface TitleEditing {
   blurTitle: (uid: string, title: string, field?: NativeField) => void;
   focusTitle: (uid: string, field?: NativeField) => void;
   /**
-   * Backspace in an empty title: discard a new draft, continue editing the previous one. `to` is the row
-   * the field has gone to already.
+   * Backspace in an empty title: discard a new draft, delete a stored reminder, and continue editing the previous
+   * one. One with subtasks stays, and so does any while the key `isHeld`. `to` is the row the field has gone to
+   * already.
    */
-  backspaceEmpty: (uid: string, to?: string) => EditedRow | undefined;
+  backspaceEmpty: (uid: string, to?: string, isHeld?: boolean) => EditedRow | undefined;
+  /** The edited row has been stored with this title, and not by the keyboard. */
+  hasStored: (uid: string, title: string) => void;
   /** Call before the + button adds a row, so the keyboard moves straight to the new row. */
   handOffToNewRow: () => Task | undefined;
 }

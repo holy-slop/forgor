@@ -1,5 +1,6 @@
 import { act } from 'react';
 import { AppState } from 'react-native';
+import type { Task } from '../../../model';
 import { listFixture } from '../../__tests__/helpers/workspaceSource';
 import { renderList } from './helpers/listScreen';
 
@@ -47,10 +48,11 @@ jest.mock('../details/TaskDetailsSheet', () => ({ TaskDetailsSheet: 'Details' })
 beforeEach(() => jest.useFakeTimers());
 afterEach(() => jest.useRealTimers());
 
-async function setup(sort: 'manual' | 'title') {
+async function setup(sort: 'manual' | 'title', more: Partial<Task>[] = []) {
   const fx = await listFixture([
     { uid: 'a', title: 'Alpha', sortOrder: 1 },
     { uid: 'b', title: 'Beta', sortOrder: 2, tags: ['home'] },
+    ...more as { title: string }[],
   ]);
   await fx.meta.setListPrefs(fx.listId, { sort, showCompleted: false });
   const { root } = await renderList(fx);
@@ -60,7 +62,7 @@ async function setup(sort: 'manual' | 'title') {
   const button = (id: string): any =>
     root.container.queryAll((i) => i.type === id || i.props.testID === id)[0]?.props;
   const uids = () => Object.keys(controller.getSnapshot().ui.tasks);
-  return { root, controller, field, button, uids };
+  return { fx, root, controller, field, button, uids };
 }
 
 // UIKit reports the two focus changes of a hand-off in either order.
@@ -98,6 +100,163 @@ test.each([
   expect(field(blank)).toBeUndefined();
   expect(controller.getSnapshot().ui.editingUid).toBe('b');
   await act(async () => root.unmount());
+});
+
+describe('Backspace in an emptied reminder', () => {
+  type Shown = Awaited<ReturnType<typeof setup>>;
+  const ZWSP = '\u200b';
+  /** A press of the key, this long after the one before. */
+  const backspace = ({ field }: Shown, uid: string, after = 300) => act(async () => {
+    jest.advanceTimersByTime(after);
+    field(uid).onTextChange('');
+  });
+  /** Its title is tapped and deleted. */
+  const empty = async (shown: Shown, uid: string) => {
+    await act(async () => shown.button('title-' + uid).onPress());
+    await act(async () => shown.field(uid).onFocusChange(true));
+    await act(async () => shown.field(uid).onTextChange('x'));
+    await backspace(shown, uid);
+  };
+  const ui = ({ controller }: Shown) => controller.getSnapshot().ui;
+
+  test.each([['manual', true], ['manual', false], ['title', true], ['title', false]] as const)(
+    'deletes it and goes to the row above (%s sort, blur first: %s)', async (sort, isBlurFirst) => {
+      const shown = await setup(sort);
+      await empty(shown, 'b');
+      expect(shown.uids()).toEqual(['a', 'b']);
+      await backspace(shown, 'b');
+      expect(ui(shown).editingUid).toBe('a');
+      // The keyboard goes straight to the row above.
+      const old = shown.field('b');
+      expect(old).toBeDefined();
+      if (isBlurFirst) await act(async () => old.onFocusChange(false));
+      await act(async () => shown.field('a').onFocusChange(true));
+      if (!isBlurFirst) await act(async () => old.onFocusChange(false));
+      expect(shown.uids()).toEqual(['a']);
+      expect(shown.field('b')).toBeUndefined();
+      expect(ui(shown).editingUid).toBe('a');
+      await act(async () => shown.root.unmount());
+      expect(ui(shown).tasks.a.title).toBe('Alpha');
+    });
+
+  test('deletes the first one, too, and ends editing', async () => {
+    const shown = await setup('manual');
+    await empty(shown, 'a');
+    await backspace(shown, 'a');
+    expect(shown.uids()).toEqual(['b']);
+    expect(ui(shown).editingUid).toBeUndefined();
+    await act(async () => shown.root.unmount());
+  });
+
+  test.each([
+    ['leaving the list', ({ root }: Shown) => act(async () => root.unmount())],
+    ['the + button', ({ button }: Shown) => act(async () => button('Add').onPress())],
+    ['no focus in time', () => act(async () => { jest.advanceTimersByTime(801); })],
+  ])('also with %s right after it', async (_, then) => {
+    const shown = await setup('manual');
+    await empty(shown, 'b');
+    await backspace(shown, 'b');
+    await then(shown);
+    expect(shown.uids()).not.toContain('b');
+    expect(shown.uids()).toContain('a');
+    await act(async () => shown.root.unmount());
+  });
+
+  test('does nothing where there are subtasks, also hidden ones, and the title comes back', async () => {
+    const shown = await setup('manual', [{ uid: 'c', title: 'Done', parentUid: 'b', completed: true }]);
+    await empty(shown, 'b');
+    await backspace(shown, 'b');
+    await backspace(shown, 'b');
+    expect(ui(shown).editingUid).toBe('b');
+    expect(shown.uids()).toEqual(['a', 'b', 'c']);
+    // It is still typed in.
+    await act(async () => shown.field('b').onTextChange(ZWSP + 'N'));
+    await act(async () => shown.field('b').onTextChange(ZWSP));
+    await act(async () => shown.field('b').onFocusChange(false));
+    expect(ui(shown).tasks.b.title).toBe('Beta');
+    expect(ui(shown).editingUid).toBeUndefined();
+    await act(async () => shown.root.unmount());
+  });
+
+  test('does nothing while the key is held, and the next press deletes it', async () => {
+    const shown = await setup('manual');
+    await act(async () => shown.button('title-b').onPress());
+    await act(async () => shown.field('b').onFocusChange(true));
+    for (const text of ['Bet', 'Be', 'B', '', '', '', '']) {
+      await act(async () => {
+        jest.advanceTimersByTime(100);
+        shown.field('b').onTextChange(text);
+      });
+    }
+    expect(ui(shown).editingUid).toBe('b');
+    await backspace(shown, 'b');
+    expect(ui(shown).editingUid).toBe('a');
+    await act(async () => shown.field('a').onFocusChange(true));
+    expect(shown.uids()).toEqual(['a']);
+    await act(async () => shown.root.unmount());
+  });
+
+  test('any other way out keeps the title', async () => {
+    for (const leave of [
+      ({ field }: Shown) => field('b').onFocusChange(false),
+      ({ field }: Shown) => field('b').onTextChange(ZWSP + '\n'),
+      ({ button }: Shown) => button('title-a').onPress(),
+      ({ root }: Shown) => root.unmount(),
+    ]) {
+      const shown = await setup('manual');
+      await empty(shown, 'b');
+      await act(async () => leave(shown));
+      await act(async () => { jest.advanceTimersByTime(900); });
+      expect(ui(shown).tasks.b.title).toBe('Beta');
+      await act(async () => shown.root.unmount());
+    }
+  });
+
+  const synced = ({ fx }: Shown, change: (title: string) => string | undefined) => act(async () => {
+    const { store } = fx.workspace;
+    const [id, row] = [...store.getState().tables.tasks].find(([, r]) => r.data.task.uid === 'b')!;
+    const title = change(row.data.task.title);
+    store.transact(tx => {
+      if (title === undefined) tx.remove('tasks', id);
+      else tx.putRow('tasks', id, { ...row, data: { ...row.data, task: { ...row.data.task, title } } });
+    }, { source: 'sync' });
+  });
+
+  test('keeps one that a sync has renamed meanwhile, before or after the key', async () => {
+    for (const isAfter of [false, true]) {
+      const shown = await setup('manual');
+      await empty(shown, 'b');
+      if (isAfter) await backspace(shown, 'b');
+      await synced(shown, () => 'Beta two');
+      if (!isAfter) await backspace(shown, 'b');
+      expect(ui(shown).editingUid).toBe('a');
+      await act(async () => shown.field('a').onFocusChange(true));
+      expect(ui(shown).tasks.b.title).toBe('Beta two');
+      await act(async () => shown.root.unmount());
+    }
+  });
+
+  test('deletes no other if a sync has deleted it', async () => {
+    const shown = await setup('manual');
+    await empty(shown, 'b');
+    await backspace(shown, 'b');
+    await synced(shown, () => undefined);
+    await act(async () => shown.field('a').onFocusChange(true));
+    expect(shown.uids()).toEqual(['a']);
+    expect(shown.controller.getSnapshot().notice).toBeUndefined();
+    await act(async () => shown.root.unmount());
+  });
+
+  test('a read-only list keeps it', async () => {
+    const shown = await setup('manual');
+    await empty(shown, 'b');
+    await act(async () => shown.fx.workspace.store.transact(tx =>
+      tx.put('lists', shown.fx.listId, { ...tx.get('lists', shown.fx.listId)!.data, readOnly: true })));
+    await act(async () => shown.field('b')?.onTextChange(''));
+    await act(async () => { jest.advanceTimersByTime(900); });
+    expect(ui(shown).tasks.b.title).toBe('Beta');
+    await act(async () => shown.root.unmount());
+  });
 });
 
 test('on iOS typed titles are saved in the background only, not when the app loses the focus', async () => {
