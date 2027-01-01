@@ -152,6 +152,37 @@ describe('the Location of a new list or board', () => {
     expect(rowsOf('list')).toEqual([]);
   });
 
+  test('tapping the preselected place chooses it, without being a change', async () => {
+    await show({});
+    await act(async () => workspace.connect(adapter()));
+    await open('list');
+    await choose('demo');
+    await screen.leaveSheet('swipe');
+    expect(screen.has('settings-name')).toBe(false);
+
+    await open('list');
+    await screen.type('settings-name', 'Trip');
+    await choose('demo');
+    await act(async () => workspace.disconnect());
+    await act(async () => workspace.connect({ ...adapter(), id: 'other', label: 'Other' }));
+    expect(screen.texts('location-row')).toContain('On This Device');
+    await screen.press('settings-save');
+    expect(rowsOf('list').map(row => row.sync)).toEqual([undefined]);
+  });
+
+  test.each(['preselected', 'chosen'])('the server loses Deck while New Board is open: the name stays, and Done makes it on the device (%s)', async (how) => {
+    await show({});
+    await act(async () => workspace.connect(adapter()));
+    await open('board');
+    await screen.type('settings-name', 'Trip');
+    if (how === 'chosen') await choose('demo');
+    await act(async () => workspace.disconnect());
+    await act(async () => workspace.connect(adapter({ deck: false })));
+    expect(screen.has('location-row')).toBe(false);
+    await screen.press('settings-save');
+    expect(rowsOf('board')).toEqual([{ data: expect.objectContaining({ title: 'Trip' }) }]);
+  });
+
   test('no row without an account, without Deck for boards, for groups and for smart lists', async () => {
     await show({});
     await open('list');

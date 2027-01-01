@@ -36,7 +36,8 @@ export function useLocationRow({ value, options, onChange, check, isNew, name }:
   const current = options.find((o) => o.id === value) ?? options.find((o) => o.id === null);
   const onDevice = !current || current.id === null;
   const choose = (id: string | null) => {
-    if (id === value || working.current) return;
+    // In a new item's page the ticked place is only preselected: tapping it chooses it.
+    if ((id === value && !isNew) || working.current) return;
     if (id === null && !isNew) void ask();
     else onChange(id);
   };

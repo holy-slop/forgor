@@ -42,7 +42,7 @@ export interface SettingsSheetProps {
   /** Cancel is off too. On Android nothing else closes the sheet then; on iOS its owner sees to that (`interactiveDismissDisabled`). */
   cancelDisabled?: boolean;
   /**
-   * Something outside the draft has unsaved changes (a group's lists, a smart list's filters). On Android the
+   * Something outside the draft has unsaved changes (a group's lists, a smart list's filters, a new item's Location). On Android the
    * sheet then asks before it closes, as it does for the draft itself; on iOS swiping it away discards both.
    */
   dirty?: boolean;
