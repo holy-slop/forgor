@@ -30,8 +30,6 @@ Refactors, and faults we know of. Add an entry with its scope and starting files
 
 ## Android
 
-**Open difference from iOS: dragging to another level or column.** On iOS a drag makes a task a subtask, takes it out of one, and brings a card to another column. On Android it stays among siblings or in the column; Indent, Outdent and Move to do the rest. The shared part is ready: `moveTask` (`model/`, [contract](../src/model/CONTRACT.md)) and `dropTask` take a new parent, and `useCardDrop` with `BoardSession.moveCard` a new column. What is missing is Kotlin: `ReorderableList` reports only the rows a drag went between, not a level or a column, and it can't turn the pages of Columns.
-
 Accepted for now. Those about typing need JavaScript to be busy at that moment.
 
 - **Titles, while JavaScript is busy.** A title passed through with Backspace and Return is written back whole and can undo a rename from sync. After a sync deletes the row that Backspace went into, the field can show less than is stored. In flat lists and All a few rare sequences end in another row or drop the text. `CAN_LOSE` in `features/tasks/__tests__/titleTyping.android.test.tsx` names those the default runs meet; other seeds find more ([Compose](compose-ui.md#what-jest-shows-and-what-it-doesnt)). A paste of several lines meets these more often than the same lines typed, about 1.3 to 3.5 times in three sequences with Backspace right behind the paste, also those that store fewer reminders. (`TitleLines.kt`)

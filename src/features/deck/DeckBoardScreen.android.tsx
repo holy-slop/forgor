@@ -4,7 +4,7 @@ import {
 } from '@expo/ui/jetpack-compose/modifiers';
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 
-import { Sheet, spoken, systemBarsPadding, turnedOff } from '../../../modules/forgor-compose';
+import { DragArea, Sheet, spoken, systemBarsPadding, turnedOff } from '../../../modules/forgor-compose';
 import type { ColumnView } from '../../data/store/boardSession';
 import { AddBubble, BUBBLE } from '../../ui/components/AddBubble';
 import { BarButton } from '../../ui/components/BarButton';
@@ -14,6 +14,7 @@ import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { Menu, MenuItem } from '../../ui/components/Menu';
 import { Refreshable } from '../../ui/components/Refreshable';
 import { EmptyState, LoadingState } from '../../ui/components/States';
+import type { DragMove } from '../../ui/dragMove';
 import { useGoBack } from '../../ui/navigation';
 import { Screen, ScreenEnd } from '../../ui/Screen';
 import { ROW_SIDE_INSET, useColors } from '../../ui/theme';
@@ -116,11 +117,38 @@ function Pages({ columns, current, select, children }: {
   );
 }
 
+/** The pages during a drag: one held at the screen's edge turns them, and the one that it ends on is selected. */
+function useDragPages({ columns, current, select, drops }: Pick<ReturnType<typeof useBoardScreen>, 'columns' | 'current' | 'select' | 'drops'>) {
+  /** The column that was selected before the first turn. */
+  const home = useRef<string>(undefined);
+  const show = (id: string | undefined) => {
+    if (id !== current?.id && columns.some(column => column.id === id)) select(id!);
+  };
+  return {
+    turn(by: number) {
+      if (!current) return;
+      home.current ??= current.id;
+      show(columns[columns.indexOf(current) + by]?.id);
+    },
+    turnBack() {
+      const id = home.current;
+      home.current = undefined;
+      if (id !== undefined) show(id);
+    },
+    drop(move: DragMove) {
+      home.current = undefined;
+      drops.onMove(move);
+      // The finger can let go over a page that is just leaving.
+      show(move.collection);
+    },
+  };
+}
+
 export function DeckBoardScreen(props: BoardProps) {
   const { session, active, deleteBoard } = props;
   const {
     board, columns, accent, removed, gone, typed, panel, show, settings, setSettings, openSettings, search, setSearch, searchKey, openSearch,
-    filtering, shown, alert, removal, entry, editing, view, setView, select, current, target, refresh, actions, ready, showBubble,
+    filtering, shown, alert, removal, entry, editing, view, setView, select, current, target, refresh, actions, ready, showBubble, drops,
   } = useBoardScreen(props);
   const { titleInBar, onFirstRowVisibleChange } = useTitleInBar();
   const { surfaceContainer } = useColors();
@@ -129,6 +157,8 @@ export function DeckBoardScreen(props: BoardProps) {
   useBack(!!editing && search === undefined, entry.close);
   const { readOnly } = entry;
   const inColumns = view === 'columns' && !gone;
+  const pages = useDragPages({ columns, current, select, drops });
+  const draggable = active && board.canEdit && !removed && !gone && !entry.active && search === undefined && !panel && !settings;
 
   const addColumn = !board.canManage ? (
     <EmptyState symbol="rectangle.stack" title="No Columns" message="This board has no columns yet." />
@@ -161,28 +191,33 @@ export function DeckBoardScreen(props: BoardProps) {
       ) : undefined}
     >
       <Box modifiers={[fillMaxSize(), ...(removed && !gone ? [turnedOff(true)] : [])]}>
-        {!ready ? <LoadingState color={accent} fill /> : inColumns && current ? (
-          <Column modifiers={[fillMaxSize()]}>
-            <Row verticalAlignment="center" modifiers={[fillMaxWidth(), padding(ROW_SIDE_INSET, 0, 4, 0)]}>
-              <Box modifiers={[weight(1)]}><ColumnHeader title={current.title} accent={accent} /></Box>
-              <Menu trigger={open => <BarButton icon="rectangle.stack" label="Jump to column" testID="jump-menu" tint={accent} onPress={open} />}>
-                {columns.map(({ id, title }) => (
-                  <MenuItem key={id} label={title} testID={'jump-' + id} accessibilityLabel={'Go to ' + title} selected={id === current.id}
-                    onPress={() => select(id)} />
-                ))}
-              </Menu>
-            </Row>
-            <Pages columns={shown} current={current} select={select}>
-              {column => <Refreshable onRefresh={refresh}><Cards {...list} columns={[column]} /></Refreshable>}
-            </Pages>
-          </Column>
-        ) : (
-          <Refreshable onRefresh={refresh}>
-            <Cards {...list} view="list" columns={shown} heading={<ListHeading title={board.title} color={accent} />}
-              end={columns.length ? list.end : (
-                <Column>{gone ? <GoneNotice what="board" gone typed={typed} /> : addColumn}{list.end}</Column>
-              )} onFirstRowVisibleChange={onFirstRowVisibleChange} />
-          </Refreshable>
+        {!ready ? <LoadingState color={accent} fill /> : (
+          <DragArea enabled={draggable} inset={ROW_SIDE_INSET} modifiers={[fillMaxSize()]} onMove={inColumns ? pages.drop : drops.onMove}
+            onTurn={inColumns ? pages.turn : undefined} onCancel={pages.turnBack}>
+            {inColumns && current ? (
+              <Column modifiers={[fillMaxSize()]}>
+                <Row verticalAlignment="center" modifiers={[fillMaxWidth(), padding(ROW_SIDE_INSET, 0, 4, 0)]}>
+                  <Box modifiers={[weight(1)]}><ColumnHeader title={current.title} accent={accent} /></Box>
+                  <Menu trigger={open => <BarButton icon="rectangle.stack" label="Jump to column" testID="jump-menu" tint={accent} onPress={open} />}>
+                    {columns.map(({ id, title }) => (
+                      <MenuItem key={id} label={title} testID={'jump-' + id} accessibilityLabel={'Go to ' + title} selected={id === current.id}
+                        onPress={() => select(id)} />
+                    ))}
+                  </Menu>
+                </Row>
+                <Pages columns={shown} current={current} select={select}>
+                  {column => <Refreshable onRefresh={refresh}><Cards {...list} columns={[column]} /></Refreshable>}
+                </Pages>
+              </Column>
+            ) : (
+              <Refreshable onRefresh={refresh}>
+                <Cards {...list} view="list" columns={shown} heading={<ListHeading title={board.title} color={accent} />}
+                  end={columns.length ? list.end : (
+                    <Column>{gone ? <GoneNotice what="board" gone typed={typed} /> : addColumn}{list.end}</Column>
+                  )} onFirstRowVisibleChange={onFirstRowVisibleChange} />
+              </Refreshable>
+            )}
+          </DragArea>
         )}
       </Box>
       {/* Hidden while typing, like the + button: the keyboard would lift them over the row being edited. */}

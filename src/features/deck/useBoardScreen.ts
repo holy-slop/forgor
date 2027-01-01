@@ -34,7 +34,6 @@ export function useBoardScreen({ session, meta, onOpen, sync }: BoardProps) {
   const { prefs, setPrefs, view, selected } = useBoardPrefs(session, meta, columns, notify);
   const { current, target, layout } = useColumnPages(columns, view, selected);
   const remember = (id: string) => setPrefs(prev => ({ view: prev?.view ?? 'list', currentColumnId: id }));
-  // Only iOS drags cards to other columns. Without a drop this just selects.
   const drops = useCardDrop({ session, view, selected, remember });
   const entryColumn = entry.active?.column;
   const editing = entryColumn === undefined ? undefined : columns.find(c => c.id === entryColumn);

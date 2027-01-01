@@ -66,13 +66,23 @@ Compose reports "not focused" when a field appears, before it ever had the focus
 The props are documented in `modules/forgor-compose/src/ReorderableList.tsx` and `SwipeRow.tsx`. What is easy to get wrong:
 
 - **Keys** must be unique, or rendering throws.
-- **`onMove`** must change `data` before it returns. An answer that comes later is a refusal to the list, and the row goes back. `to` counts before the row is taken out.
+- **`onMove`**, for a list that is dragged by itself (Home, Board Settings), must change `data` before it returns. An answer that comes later is a refusal to the list, and the row goes back. `to` counts before the row is taken out.
 - **`renderItem`** must be stable, and rows memoised. Only the rows near the screen are mounted, so scrolling renders new ones all the time. `useStableCalls` (`src/features/tasks/list/useStableCalls.android.ts`) gives rows callbacks that don't change.
 - **Animations in a row.** `LazyColumn` knows the keys of only about 100 rows around the visible ones. A row dragged farther counts as new, and an animation of its appearance would start again on every scroll and hide it. (`ReorderableListView.kt`)
 - **A list in a list** can't scroll. In a sheet the page itself is the list, and its other parts are rows (`src/features/deck/BoardSettings.android.tsx`).
 - **Long press** starts the drag, so a row needs another way to whatever a long press would do. In an `RNHostView` inside a row, `onLongPress` fires and the drag starts as well.
 - **`SwipeRow`** works only inside a `ReorderableList`. Give actions that mean different things different `id`s: a tap is looked up by `id` in the newest props. New actions appear only once the row lies still.
 - **`scrollToKey`** has to be called for the edited row, and again once the keyboard is open. Compose only keeps the caret in view, not the row's notes and date. (`src/features/tasks/list/useRevealed.android.ts`)
+
+## `DragArea`
+
+Task lists and boards drag between levels, columns and pages. A `DragArea` (`modules/forgor-compose/src/DragArea.tsx`) is around their lists and does all of the dragging. Each `ReorderableList` in it only says where its rows are (`dropPlaceOf`) and scrolls.
+
+- **Why not in the list.** In Columns every page is a list of its own, and the page that the finger came down on can leave the screen during the drag. Whatever follows the finger, draws the line and the lifted row, and lands it, must outlive the page.
+- **The rules are iOS's.** `Outline.kt` and `DropTarget.kt` port `Outline.swift` and `DragLanding.swift` of `modules/native-drag`, with their tests. Change both.
+- **A page that isn't shown can still say that it is on the screen.** A pager keeps the neighbours of the current page composed without placing them, and their `LayoutCoordinates` stay attached with the last position. Ask only lists that are placed (`whilePlaced` in `DragAreaView.kt`).
+- **The lifted row is a picture** that its own list keeps drawing (`Modifier.carried`), so that row stays composed wherever the list and the pages go. This also keeps its page.
+- **After a drop** the row flies to its place, which the list tells once JavaScript has answered. So `onMove` changes the data before it returns here, too.
 
 ## Back
 
@@ -156,8 +166,8 @@ They can't show focus, the keyboard, layout, scrolling, gestures, animations, wh
 
 - **Kotlin unit tests** for rules that need no screen. Keep such rules in files without Compose, as in `Reorder.kt`, `SwipeMath.kt`, `TitleLines.kt`, `AddLines.kt` and `SteadyPlace.kt`.
 - **`titleTyping.android.test.tsx`** (`src/features/tasks/__tests__/`) for typing while JavaScript is busy. It runs the real JavaScript against a port of `TitleLines.kt` with random keys. `TITLE_RUNS=600` tries more of them, `TITLE_SEED` others. **Other seeds can fail**, so a failure there needn't be your change: compare with the commit before it. These fail with the usual 50 runs; they look like the accepted faults, but weren't traced:
-  - `TITLE_SEED=5`: `P2S<<<<t<2<<<P#` in "Scheduled"; `123`: `T21<🎉3<<#` in "Scheduled with Overdue"; `999`: `T<1<<<<<<3<~#` in "two lists in Today". They store something else than on time.
-  - With `TITLE_PASTES=0` also `3`: `C<~<-By-S<<-S<<🎉!` in "a list that a sync deletes from" shows less than is stored. `3`, `11` and `4242` ignore a few more Backspaces than the limit allows.
+  - `TITLE_SEED=5`: `P2S<<<<t<2<<<P#` in "Scheduled"; `11`: `B<~-T<t-C|32<3y|x1#` in the two lists that a sync deletes from; `123`: `T21<🎉3<<#` in "Scheduled with Overdue". They store something else than on time, or show less than is stored.
+  - With `TITLE_PASTES=0` also `3` (a list that a sync deletes from), `42`, `999` and `4242`, in one to three smart lists each.
 
   After changing what titles do, make the shared cases again with `UPDATE_TITLE_CASES=1 npx jest --selectProjects android titleTyping` and run the Kotlin tests on them.
 - **The emulator** for the rest: see [Typing and dragging](development.md#typing-and-dragging).

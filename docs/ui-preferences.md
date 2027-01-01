@@ -63,6 +63,6 @@ How the app is now; the owner hasn't confirmed each point.
 - **Home** marks only groups with a chevron.
 - **A screen** has an arrow at the top left, and comes in from the right over Home. Back closes what opened last.
 - **Dates:** the calendar and the clock open below their rows like on iOS. The clock is a dial, not a wheel, in the phone's 12 or 24-hour format.
-- **Dragging** starts with a long press on a row, and stays among a task's siblings or in the card's column. TalkBack has actions for it.
+- **Dragging** starts with a long press on a row and goes wherever it goes on iOS, with the same line: to another level, another column, and in Columns another page. The phone ticks when a row lifts and whenever its landing place changes. TalkBack has Move Up and Move Down, Indent and Outdent, and Move to….
 - **Columns** shows the title of the column and the Jump control once, above the pages, which have no titles of their own.
 - **Swipe actions, one-field typing, Return and Backspace** behave like iOS, and the keyboard never dips between rows.

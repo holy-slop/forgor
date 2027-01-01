@@ -13,7 +13,7 @@ import { DELETE_COLOR, ROW_SIDE_INSET, rowChrome, useColors } from '../../ui/the
 import { useHeld } from '../conflicts/useHeldItems';
 import { InfoButton, ROW_END, ROW_GAP } from '../tasks/TaskRowControls';
 import { useRevealed } from '../tasks/list/useRevealed';
-import { dropIndex, rowLeading } from './board';
+import { rowLeading } from './board';
 import type { Actions } from './boardProps';
 import { CardTitle, type CardEntry, type Editing, type EntryRow } from './CardEntry';
 import { CardLines } from './CardLines';
@@ -135,13 +135,16 @@ function CardRow(props: RowProps) {
 
 type Item =
   | { kind: 'row'; key: string; row: EntryRow; column: ColumnView }
-  | { kind: 'other'; key: string; element: ReactElement };
+  | { kind: 'other'; key: string; element: ReactElement; drop?: DropPlace };
+/** A card's column, and what else takes cards for one. */
+interface DropPlace { collection: string; zone?: 'title' | 'placeholder' }
 
 /** Anything in the list that isn't a card. */
-const other = (key: string, element: ReactElement): Item => ({ kind: 'other', key: 'forgor:' + key, element });
+const other = (key: string, element: ReactElement, drop?: DropPlace): Item => ({ kind: 'other', key: 'forgor:' + key, element, drop });
 const keyOf = (item: Item) => item.key;
-const sectionOf = (item: Item) => item.kind === 'row' ? item.row.column : undefined;
-const isDraggable = (item: Item) => item.kind === 'row' && !!item.row.card;
+/** A new card has no place among the others yet. */
+const dropPlaceOf = (item: Item): DropPlace | undefined =>
+  item.kind === 'other' ? item.drop : item.row.card ? { collection: item.row.column } : undefined;
 
 /** A quiet line in place of cards. */
 function Note({ children }: { children: string }) {
@@ -163,7 +166,7 @@ interface CardsProps {
   columns: readonly ColumnView[];
   actions: Actions;
   entry: CardEntry;
-  /** Board search is narrowing the cards: no reordering (a drop would land among hidden cards). */
+  /** Board search is narrowing the cards. */
   filtering: boolean;
   view: 'list' | 'columns';
   /** The first row. Absent in a page of Columns, whose title stays above it. */
@@ -176,7 +179,7 @@ interface CardsProps {
 
 /**
  * The scrolling list of the board (List view: every column, one section each) or of one column (a page of
- * Columns). Cards are dragged within their column.
+ * Columns). The board's `DragArea` drags the cards.
  */
 export function Cards({ columns, actions, entry, filtering, view, heading, end, bottomInset, onFirstRowVisibleChange }: CardsProps) {
   const held = useHeld();
@@ -188,11 +191,12 @@ export function Cards({ columns, actions, entry, filtering, view, heading, end, 
     const rows = entry.rows(column);
     if (view === 'list') {
       if (filtering && !rows.length) continue;
-      data.push(other('column:' + column.id, <Stack modifiers={rowChrome(10)}><ColumnHeader title={column.title} accent={accent} /></Stack>));
+      data.push(other('column:' + column.id, <Stack modifiers={rowChrome(10)}><ColumnHeader title={column.title} accent={accent} /></Stack>,
+        { collection: column.id, zone: 'title' }));
     }
     found ||= rows.length > 0;
     if (rows.length) for (const row of rows) data.push({ kind: 'row', key: row.key, row, column });
-    else if (!filtering) data.push(other('empty:' + column.id, <Note>No cards</Note>));
+    else if (!filtering) data.push(other('empty:' + column.id, <Note>No cards</Note>, { collection: column.id, zone: 'placeholder' }));
   }
   if (filtering && !found) data.push(other('none', <Note>No matching cards</Note>));
   data.push(other('end', end));
@@ -200,28 +204,17 @@ export function Cards({ columns, actions, entry, filtering, view, heading, end, 
   // Only the list that has the row has the field.
   const editing = active && data.some(item => item.kind === 'row' && item.key === active.key) ? active.key : undefined;
   const { list, onType, onUserScroll } = useRevealed(editing);
-  const drop = (from: number, gap: number) => {
-    const item = data[from];
-    if (item.kind !== 'row' || !item.row.card) return;
-    // The list counts all its rows, the column its cards.
-    const first = data.findIndex(other => sectionOf(other) === item.row.column);
-    const to = dropIndex(from - first, gap - first);
-    if (to !== undefined) session.moveCard(item.row.card.id, item.row.column, to);
-  };
   return (
     <ReorderableList
       ref={list}
       data={data}
       keyExtractor={keyOf}
-      sectionOf={sectionOf}
-      isDraggable={isDraggable}
+      dropPlaceOf={dropPlaceOf}
       editing={editing}
       estimatedItemSize={56}
       contentPadding={{ bottom: bottomInset }}
       onFirstRowVisibleChange={onFirstRowVisibleChange}
       onUserScroll={onUserScroll}
-      // While a title is edited, the blank row would count among the cards.
-      onMove={active || filtering || readOnly ? undefined : drop}
       modifiers={[testID(view === 'list' ? 'board-list' : 'column-list-' + columns[0].id), fillMaxSize()]}
       renderItem={item => item.kind === 'other' ? item.element : (
         <CardRow row={item.row} columnTitle={item.column.title} actions={actions} view={view} readOnly={readOnly}

@@ -5,8 +5,8 @@ import { createRoot } from 'test-renderer';
 import type { TitleEvent } from '../../../../modules/forgor-compose';
 import { androidTree } from '../../../__tests__/helpers/androidTree';
 import { deleteElsewhere } from '../../__tests__/helpers/elsewhere';
+import type { DragMove } from '../../../ui/dragMove';
 import { NavigationContext } from '../../../ui/navigation';
-import * as board from '../board';
 import { DeckBoardScreen } from '../DeckBoardScreen';
 import { launchPlan } from './helpers/launch';
 
@@ -66,6 +66,11 @@ const at = (key: string, page = 0) => {
   if (index < 0) throw new Error(`no row ${key} in ${keys(page)}`);
   return index;
 };
+const area = () => screen.all('DragArea')[0].props;
+const drop = (move: DragMove) => act(async () => area().onMove(move));
+/** What the area knows of the rows of a list: `T` is a column's title, `-` its placeholder. */
+const places = (page = 0) => list(page).data.map(list(page).dropPlaceOf)
+  .map((place: any) => place && `${{ title: 'T', placeholder: '-' }[place.zone as string] ?? ''}${Object.keys(fx.columns).find(key => (fx.columns as any)[key] === place.collection)}`);
 const titles = (column: string) => fx.session.cardsOf(column).map(c => c.title);
 const swipes = (id: string) => screen.all('SwipeAction').filter(a => a.props.testID.endsWith('-' + id))
   .map(({ props: { side, label } }) => `${side} ${label}`);
@@ -100,50 +105,80 @@ function watchApp() {
 }
 
 describe('dragging in List view', () => {
-  test("a drop inside the second column passes that column's own indexes to dropIndex", async () => {
+  test('a card goes to another place in its column, before the drop returns', async () => {
     await show();
-    const dropIndex = jest.spyOn(board, 'dropIndex');
     const { pricing, analytics } = fx.cards;
     await act(async () => {
-      list().onMove(at(pricing), at(analytics) + 1);
-      // Before it returns: otherwise the row would snap back.
+      area().onMove({ id: analytics, collection: fx.columns.doing, before: pricing });
       expect(titles(fx.columns.doing)).toEqual(['Set up analytics', 'Review the pricing page']);
     });
-    expect(dropIndex).toHaveBeenCalledWith(0, 2);
     expect(titles(fx.columns.todo)).toHaveLength(4);
   });
 
-  test('a drop where the card was changes nothing', async () => {
+  test('a card goes to any other column: between its cards, to its end, and into an empty one', async () => {
     await show();
+    const { columns: { todo, doing, done }, cards } = fx;
+    await drop({ id: cards.photographer, collection: doing, before: cards.analytics });
+    expect(titles(doing)).toEqual(['Review the pricing page', 'Book a photographer', 'Set up analytics']);
+    await drop({ id: cards.photographer, collection: done });
+    expect(titles(done).at(-1)).toBe('Book a photographer');
+    for (const { id } of fx.session.cardsOf(doing)) await drop({ id, collection: todo, before: cards.announcement });
+    expect(titles(doing)).toEqual([]);
+    expect(places()).toContain('-doing');
+    await drop({ id: cards.venue, collection: doing });
+    expect(titles(doing)).toEqual(['Pick a venue']);
+    expect(places()).not.toContain('-doing');
+  });
+
+  test('a drop where the card was, or whose card, column or neighbour a sync removed, changes nothing', async () => {
+    await show();
+    const { columns: { todo, doing, done }, cards } = fx;
     const move = jest.spyOn(fx.session, 'moveCard');
-    await act(async () => list().onMove(at(fx.cards.analytics), at(fx.cards.analytics) + 1));
+    await drop({ id: cards.analytics, collection: doing });
+    await drop({ id: cards.pricing, collection: doing, before: cards.analytics });
+    await removeCard(cards.analytics);
+    await drop({ id: cards.pricing, collection: doing, before: cards.analytics });
+    await drop({ id: cards.analytics, collection: todo });
+    await act(async () => fx.session.deleteColumn(done));
+    await drop({ id: cards.pricing, collection: done });
     expect(move).not.toHaveBeenCalled();
   });
 
-  test('cards stay in their column; headings and what is around them never move', async () => {
+  test('the area knows each card, and takes a title for its column', async () => {
     await show();
-    const { data, sectionOf, isDraggable } = list();
-    const inColumn = data.filter((item: any) => sectionOf(item) !== undefined && isDraggable(item));
-    expect(inColumn.map(list().keyExtractor).sort()).toEqual(Object.values(fx.cards).sort());
-    expect(sectionOf(data[at(fx.cards.pricing)])).toBe(fx.columns.doing);
-    expect(sectionOf(data[at(fx.cards.pricing) - 1])).toBeUndefined();
-    expect(sectionOf(data[0])).toBeUndefined();
+    expect(places()).toEqual([undefined,
+      'Ttodo', 'todo', 'todo', 'todo', 'todo', 'Tdoing', 'doing', 'doing', 'Tdone', 'done', undefined]);
+    expect(list().onMove).toBeUndefined();
+    expect(area()).toMatchObject({ enabled: true, onTurn: undefined });
+    // Sideways changes no level.
+    expect(area().indent).toBeUndefined();
   });
 
-  test('a new card is no draggable row, and nothing is dragged while a title is edited', async () => {
+  test('a new card takes no part, and nothing is dragged while a title is edited', async () => {
     await show();
     await screen.press('add-card');
-    const { data, isDraggable, editing } = list();
-    expect(isDraggable(data[at(editing)])).toBe(false);
-    expect(list().onMove).toBeUndefined();
+    expect(places()[at(list().editing)]).toBeUndefined();
+    expect(area().enabled).toBe(false);
   });
 
-  test('nothing is dragged while a search narrows the cards', async () => {
+  test('nothing is dragged while the search is open', async () => {
     await show();
     await screen.press('board-search');
+    expect(area().enabled).toBe(false);
     await screen.type('list-search-field', 'page');
-    expect(list().onMove).toBeUndefined();
+    expect(area().enabled).toBe(false);
     expect(keys().filter(key => Object.values(fx.cards).includes(key))).toEqual([fx.cards.announcement, fx.cards.pricing]);
+  });
+
+  test('nothing is dragged under a sheet, on a board taken away, and on a read-only one', async () => {
+    await show();
+    await screen.press('board-menu');
+    await screen.press('board-settings');
+    expect(area().enabled).toBe(false);
+    await act(async () => root.unmount());
+    await show();
+    await setReadOnly();
+    expect(area().enabled).toBe(false);
   });
 });
 
@@ -311,11 +346,69 @@ describe('Columns', () => {
     expect(screen.spoken('add-card')).toBe('New card in In progress');
   });
 
-  test('cards have no swipe actions there, and are dragged within their page', async () => {
+  test('cards have no swipe actions there', async () => {
     await show({}, 'columns');
     expect(screen.all('SwipeAction')).toHaveLength(0);
-    await act(async () => list(1).onMove(at(fx.cards.analytics, 1), at(fx.cards.pricing, 1)));
-    expect(titles(fx.columns.doing)).toEqual(['Set up analytics', 'Review the pricing page']);
+  });
+
+  describe('dragging', () => {
+    const turn = (by: number) => act(async () => area().onTurn(by));
+    const pageNo = () => screen.spoken('board-pages');
+
+    test('a card goes to another place in its page', async () => {
+      await show({}, 'columns');
+      expect(lists().map((_, page) => places(page))).toEqual([
+        ['todo', 'todo', 'todo', 'todo', undefined], ['doing', 'doing', undefined], ['done', undefined]]);
+      await drop({ id: fx.cards.analytics, collection: fx.columns.doing, before: fx.cards.pricing });
+      expect(titles(fx.columns.doing)).toEqual(['Set up analytics', 'Review the pricing page']);
+    });
+
+    test('at the edge the pages turn one after another, and the one of the drop stays', async () => {
+      await show({}, 'columns');
+      await turn(-1);
+      expect(mockPager.animateScrollToPage).not.toHaveBeenCalled();
+      await turn(1);
+      expect(pageNo()).toBe('Page 2 of 3');
+      await turn(1);
+      await turn(1);
+      expect(mockPager.animateScrollToPage.mock.calls).toEqual([[1], [2]]);
+      await drop({ id: fx.cards.photographer, collection: fx.columns.done });
+      expect(titles(fx.columns.done)).toEqual(['Pick a venue', 'Book a photographer']);
+      expect(pageNo()).toBe('Page 3 of 3');
+      // That is where a later drag begins, and goes back to.
+      await turn(-1);
+      await act(async () => area().onCancel());
+      expect(pageNo()).toBe('Page 3 of 3');
+    });
+
+    test('without a drop the page turns back, unless its column is gone', async () => {
+      await show({}, 'columns');
+      await turn(1);
+      await turn(1);
+      await act(async () => area().onCancel());
+      expect(pageNo()).toBe('Page 1 of 3');
+      expect(mockPager.animateScrollToPage).toHaveBeenLastCalledWith(0);
+      await turn(1);
+      await act(async () => fx.session.deleteColumn(fx.columns.todo));
+      await act(async () => area().onCancel());
+      expect(pageNo()).toBe('Page 1 of 2');
+      expect(screen.spoken('add-card')).toBe('New card in In progress');
+    });
+
+    test('a drop on the page that is just leaving goes back to it', async () => {
+      await show({}, 'columns');
+      await turn(1);
+      await drop({ id: fx.cards.photographer, collection: fx.columns.todo, before: fx.cards.announcement });
+      expect(titles(fx.columns.todo)[0]).toBe('Book a photographer');
+      expect(pageNo()).toBe('Page 1 of 3');
+      expect(mockPager.animateScrollToPage).toHaveBeenLastCalledWith(0);
+    });
+
+    test('a cancelled drag that turned no page leaves it alone', async () => {
+      await show({}, 'columns');
+      await act(async () => area().onCancel());
+      expect(mockPager.animateScrollToPage).not.toHaveBeenCalled();
+    });
   });
 
   test('only the page being typed in has the title field; paging saves and ends the edit', async () => {
@@ -656,7 +749,7 @@ describe('a read-only board', () => {
     const { announcement } = fx.cards;
     expect(screen.has('add-card')).toBe(false);
     expect(screen.all('SwipeAction')).toHaveLength(0);
-    expect(list().onMove).toBeUndefined();
+    expect(area().enabled).toBe(false);
     expect(screen.has('check-card-' + announcement)).toBe(false);
     expect(screen.has('card-next-' + announcement)).toBe(false);
     expect(screen.isEnabled('card-title-' + announcement)).toBe(false);
