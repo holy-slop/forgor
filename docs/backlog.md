@@ -49,6 +49,8 @@ Accepted for now. Those about typing need JavaScript to be busy at that moment.
 
 ## iOS
 
+- If the first keyboard takes longer than 800 ms, a blank new row is blurred and goes 800 ms later. A tap on + in between does nothing: it finds that row, which then goes. (`features/tasks/useKeyboardHandoff.ts`)
+- A letter typed right behind the Backspace that empties a title can get lost. (`ui/lineEdit.ts`, [why](expo-ui.md#techniques-that-work))
 - Two lines pasted over a selected text that is the same as the second ("Milk", "Eggs" over "Eggs") are taken for a word with its Return and become "MilkEggs". The field doesn't report the selection from before the edit. (`ui/lineEdit.ts` `brokenText`)
 - In a smart list, a new row jumps to the end of its section when the row above leaves. Android keeps it in place. (`above` in `features/smart/sections.ts`, `features/smart/useSmartRows.tsx`)
 
