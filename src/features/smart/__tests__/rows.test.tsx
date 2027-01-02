@@ -57,9 +57,10 @@ test.each(['timeout', 'unmount'])('Scheduled drops an unfocused draft on %s', as
       // FX6 I2: kept while its row hasn't mounted (an off-screen section)...
       await act(async () => { jest.advanceTimersByTime(801); });
       expect(task(uid)).toBeDefined();
-      // ...dropped once a mounted field never takes focus.
+      // ...dropped once a mounted field never takes focus: blurred first, gone after the same time again.
       const { actions } = editor();
       await act(async () => actions.registerField(uid, { blur: async () => {}, current: () => '' }));
+      await act(async () => { jest.advanceTimersByTime(801); });
       await act(async () => { jest.advanceTimersByTime(801); });
       expect(task(uid)).toBeUndefined();
     }
@@ -121,6 +122,9 @@ test('Scheduled gives a reused draft a fresh deadline in another date section', 
     await act(async () => { jest.advanceTimersByTime(799); });
     expect(task(uid)).toBeDefined();
     await act(async () => { jest.advanceTimersByTime(2); });
+    // Blurred now, and gone after the same time again.
+    expect(task(uid)).toBeDefined();
+    await act(async () => { jest.advanceTimersByTime(801); });
     expect(task(uid)).toBeUndefined();
     await act(async () => root.unmount());
   } finally {

@@ -300,6 +300,8 @@ test('a new row whose field appears without getting focus goes after the deadlin
   const uid = uids().find((id) => !['a', 'b'].includes(id))!;
   await act(async () => field(uid).modifiers.find((m: any) => m.$type === 'onAppear').eventListener({}));
   await act(async () => { jest.advanceTimersByTime(801); });
+  // Blurred by now, and gone after the same time again.
+  await act(async () => { jest.advanceTimersByTime(801); });
   expect(uids().sort()).toEqual(['a', 'b']);
   await act(async () => root.unmount());
 });

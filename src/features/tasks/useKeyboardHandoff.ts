@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Platform } from 'react-native';
 
 import type { Task } from '../../model';
 import type { EditedRow, LatestList, TitleEditing, TitleSource } from './handoffTypes';
@@ -61,16 +62,32 @@ export function useKeyboardHandoff(controller: TitleSource, latest: LatestList, 
     // field yet. Keep it while it is the active edit: it focuses when its row appears, and leaving
     // the screen discards it if blank. Once detached, a draft has its text mirrored and keeps its deadline.
     if (!field && editingUid === draftUid && !drafts.has(draftUid)) return;
-    const id = setTimeout(() => {
+    const isWaiting = () => {
       const ui = controller.getSnapshot().ui;
-      if (ui.draftUid !== draftUid || suspended.current) return;
-      if (fields.get(draftUid) !== field) return;
+      if (ui.draftUid !== draftUid || suspended.current) return false;
+      if (fields.get(draftUid) !== field) return false;
       const active = focusedRef.current;
-      if (ui.editingUid === draftUid && active?.uid === draftUid && active.field === field) return;
+      return !(ui.editingUid === draftUid && active?.uid === draftUid && active.field === field);
+    };
+    const end = () => {
+      if (!isWaiting()) return;
       const title = knownTitle(draftUid);
       if (endEdit('blurEdit', draftUid, title)) drafts.delete(draftUid);
+    };
+    let isOver = false;
+    let id = setTimeout(async () => {
+      if (!isWaiting()) return;
+      if (Platform.OS !== 'ios' || !field || knownTitle(draftUid).trim()) return end();
+      // On a busy device the field can have the focus although JS hasn't heard of it, and UIKit crashes the app if the
+      // row goes then. So it gives the focus back first, and has the same time again for that: `blur` only asks for
+      // it. If the focus is reported meanwhile, so is the blur, which ends the edit.
+      await field.blur().catch(() => {});
+      if (!isOver) id = setTimeout(end, RETIRE_FALLBACK_MS);
     }, RETIRE_FALLBACK_MS);
-    return () => clearTimeout(id);
+    return () => {
+      isOver = true;
+      clearTimeout(id);
+    };
   }, [controller, draftUid, drafts, editingUid, endEdit, fields, fieldVersion, knownTitle, focusedRef]);
 
   useEffect(() => {

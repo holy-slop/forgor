@@ -122,8 +122,9 @@ test.each(['timeout', 'unmount'])('list drops an unfocused draft on %s', async r
     await act(async () => get('Add').onPress());
     expect(controller.getSnapshot().ui.editingUid).toBe(uid);
     if (reason === 'timeout') {
-      // The row mounted its field, but focus never arrived.
+      // The row mounted its field, but focus never arrived. It is blurred first, and goes after the same time again.
       await act(async () => get('Row').actions.registerField(uid, { blur: async () => {}, current: () => '' }));
+      await act(async () => { jest.advanceTimersByTime(801); });
       await act(async () => { jest.advanceTimersByTime(801); });
       expect(controller.getSnapshot().ui.tasks[uid]).toBeUndefined();
     }
@@ -288,12 +289,83 @@ test.each(['', 'Typed'])('deadline uses mirror "%s" when read and blur are missi
     await act(async () => actions.registerField(uid, { blur: async () => {} }));
     actions.drafts.set(uid, title);
     await act(async () => { jest.advanceTimersByTime(801); });
+    // A blank one is blurred first.
+    if (!title) await act(async () => { jest.advanceTimersByTime(801); });
     expect(controller.getSnapshot().ui.tasks[uid]?.title).toBe(title || undefined);
     expect(controller.getSnapshot().ui.draftUid).toBeUndefined();
     await act(async () => root.unmount());
   } finally {
     jest.useRealTimers();
   }
+});
+
+/**
+ * UIKit crashes the app when a row goes whose field has the focus, and JS can hear of the focus late. So the blank
+ * field is blurred first and the row waits another 800 ms: `blur` resolves before UIKit has taken the focus away.
+ */
+describe('a blank new row whose focus is not reported in time', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  const late = async () => {
+    const { get, controller, root, release } = await setup();
+    release();
+    await act(async () => get('Add').onPress());
+    const uid = controller.getSnapshot().ui.editingUid!;
+    let blurred!: () => void;
+    const field = { blur: jest.fn(() => new Promise<void>(resolve => { blurred = resolve; })), current: () => '' };
+    const actions = get('Row').actions;
+    await act(async () => actions.registerField(uid, field));
+    await act(async () => { jest.advanceTimersByTime(799); });
+    expect(field.blur).not.toHaveBeenCalled();
+    await act(async () => { jest.advanceTimersByTime(2); });
+    expect(field.blur).toHaveBeenCalledTimes(1);
+    const isThere = () => !!controller.getSnapshot().ui.tasks[uid];
+    expect(isThere()).toBe(true);
+    const wait = (ms: number) => act(async () => { jest.advanceTimersByTime(ms); });
+    return { uid, field, actions, controller, root, isThere, wait, blurred: () => act(async () => blurred()) };
+  };
+
+  test('goes 800 ms after its field was blurred, however long that takes', async () => {
+    const { isThere, blurred, wait, root } = await late();
+    await wait(5000);
+    expect(isThere()).toBe(true);
+    await blurred();
+    await wait(799);
+    expect(isThere()).toBe(true);
+    await wait(2);
+    expect(isThere()).toBe(false);
+    await act(async () => root.unmount());
+  });
+
+  test('goes with its blur if the focus is reported meanwhile', async () => {
+    const { uid, field, actions, isThere, blurred, wait, root } = await late();
+    await blurred();
+    await act(async () => actions.focusTitle(uid, field));
+    await wait(801);
+    expect(isThere()).toBe(true);
+    await act(async () => actions.blurTitle(uid, '', field));
+    expect(isThere()).toBe(false);
+    await act(async () => root.unmount());
+  });
+
+  test('is stored if something was typed meanwhile', async () => {
+    const { uid, actions, controller, blurred, wait, root } = await late();
+    await blurred();
+    actions.drafts.set(uid, 'Typed');
+    await wait(801);
+    expect(controller.getSnapshot().ui.tasks[uid]?.title).toBe('Typed');
+    await act(async () => root.unmount());
+  });
+
+  test('is left alone once the screen has gone', async () => {
+    const { controller, blurred, wait, root } = await late();
+    await act(async () => root.unmount());
+    const dispatch = jest.spyOn(controller, 'dispatch');
+    await blurred();
+    await wait(801);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
 });
 
 test('+ preserves the JS title when the native field reports blank', async () => {
