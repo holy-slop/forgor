@@ -13,9 +13,10 @@ import { useEffect, useState } from 'react';
  *   `useNativeState` write from there applies at once (ExpoUIModule.swift `setValue`, main thread).
  *   So the worklet below rewrites the text before SwiftUI lays the field out again, and only then
  *   tells JS what happened.
- * - Compose does the same with a multi-line `BasicTextField` (TextFieldShared.kt, `onValueChange`), but
- *   keeps the caret as a number of its own: after the worklet put `ZWSP` into an emptied field the caret
- *   would stay in front of it, where Backspace deletes nothing. So there the worklet moves it as well.
+ * - Compose does the same with a multi-line `BasicTextField` (TextFieldShared.kt, `onValueChange`).
+ * - Both keep the caret as a number of its own. After the worklet has put `ZWSP` into an emptied field it
+ *   is still at 0, in front of it, where Backspace deletes nothing and sends no event. So the worklet moves
+ *   it as well: `writeText` in Compose, `putCaretBehindZwsp` in SwiftUI.
  */
 
 /**
@@ -83,7 +84,7 @@ export function brokenText(before: string, value: string): BrokenText | undefine
 
 /**
  * Tells a held Backspace from one pressed again, by the time between, as neither system's keyboard on the screen
- * says which it is: nobody presses a key again within 150 ms, and UIKit repeats a held one every 100. In such a run a
+ * says which it is: nobody presses a key again within 150 ms, and UIKit repeats a held one every 100 (by word about every 350). In such a run a
  * late one still counts, and whole words, which a key held for longer deletes, may come more slowly. `count`: how many
  * characters went, none in a blank row. DeletePace.kt has the same rule.
  *
@@ -119,7 +120,7 @@ export interface TextState {
   value: string;
 }
 
-/** The caret or selection of a Compose text field, also a `useNativeState`. */
+/** The caret or selection of a text field of either system, also a `useNativeState`. */
 export interface SelectionState {
   value: { start: number; end: number };
 }
@@ -129,6 +130,31 @@ export function writeText(state: TextState, selection: SelectionState | undefine
   'worklet';
   state.value = value;
   if (selection) selection.value = { start: value.length, end: value.length };
+}
+
+/** Longer than UIKit waits before it repeats a held Backspace: 100 ms by letter, about 350 ms by word. */
+const KEY_STOPS_MS = 500;
+
+/**
+ * iOS: puts the caret of a field that holds only `ZWSP` behind it. A worklet. The field takes up a selection only if
+ * it differs from the last one it saw, and with one letter left the caret was at 1 as well. So the end is a number
+ * that none had before; the field cuts it to the text.
+ *
+ * With the key held the caret stays in front at first: there UIKit finds nothing to delete, and stops repeating the
+ * key until it is pressed again.
+ */
+function putCaretBehindZwsp(text: TextState, selection: SelectionState, isHeld: boolean) {
+  'worklet';
+  const put = () => { selection.value = { start: 1, end: Date.now() }; };
+  if (!isHeld) return put();
+  // On the UI thread as well, so that it doesn't wait for a busy JS thread.
+  setTimeout(() => {
+    try {
+      if (text.value === ZWSP) put();
+    } catch {
+      // The row has gone, and its states with it.
+    }
+  }, KEY_STOPS_MS);
 }
 
 /** Tells JS: the raw value, whether it was a Return, the lines if several were pasted, and whether Backspace is held. */
@@ -169,8 +195,10 @@ function returnKeyWorklet(
       pace.value = next;
       isHeld = next.indexOf('h') !== -1;
     }
-    if (edit.write !== undefined) writeText(text, selection, edit.write);
-    if (before) before.value = edit.write !== undefined ? edit.write : reported;
+    const now = edit.write === undefined ? reported : edit.write;
+    if (edit.write !== undefined) writeText(text, mode === 'title' ? undefined : selection, now);
+    if (mode === 'title' && selection && now === ZWSP) putCaretBehindZwsp(text, selection, isHeld);
+    if (before) before.value = now;
     const value = edit.returned === undefined ? reported : edit.returned;
     // On the UI runtime (`__RUNTIME_KIND` 2) hop to JS; run as a plain JS callback, call directly.
     const runtime = (globalThis as { __RUNTIME_KIND?: number }).__RUNTIME_KIND ?? 1;

@@ -124,7 +124,7 @@ Run the leak check before pushing. It scans committed changes against local `ori
 
 The Swift code in `modules/native-drag/ios` has its own unit and UI tests in `modules/native-drag/ios-tests`: a small app that is really dragged and typed in, in an iPhone simulator with iOS 26 and one with iOS 27. They need a Mac, so they run on GitHub, and only when started by hand: **Actions → Drag tests → Run workflow** ([workflow](../.github/workflows/drag-tests.yml)). Choose the branch that has the change; otherwise GitHub tests `main`. Run them after a change to the Swift code and after an SDK update. They use no EAS minutes. GitHub often has no machine for iOS 27 ("The job was not acquired by Runner"); then rerun that job.
 
-Jest can't run Swift code. Tests that need the add-on's behaviour use the stand-in in `modules/native-drag/__mocks__`.
+Jest can't run Swift code, and it has no real text field: where the caret is, which keys send an event and how a held key repeats it can't show. A Jest test that hands `''` to `onTextChange` takes for granted that Backspace sent something, which on the iPhone it may not. Tests that need the add-on's behaviour use the stand-in in `modules/native-drag/__mocks__`.
 
 ## CI
 
@@ -177,6 +177,7 @@ Device checks happen on the owner's iPhone: open [Forgor Dev](#run-in-forgor-dev
 
 - Native VoiceOver speech, Dynamic Type at the largest size, light and dark mode, 12/24-hour time, caret continuity and keyboard timing.
 - Taps on multi-button rows (see [SwiftUI List rows](expo-ui.md#swiftui-list-rows)).
+- **Backspace in an emptied title**: a reminder, a card in List view and in Columns, and a new row of each. Also with the key held for five seconds, and after cutting the whole title.
 - Dragging in Forgor's own lists and boards, beside taps, swipes and scrolling, and Move Up and Move Down with VoiceOver. The [Swift tests](#swift-tests) drag in a small app of their own.
 - Comment edit and delete, board and tag recolour, Move to column and the 401 flow were never covered by an automated or QA run.
 - Card descriptions: open several cards, one after another; the raw Markdown shows until the rendered text is there. Tapping a description starts editing, and a tap elsewhere in the sheet renders the edit before Done.

@@ -1,17 +1,15 @@
 import { useNativeState } from '@expo/ui/swift-ui';
 
-import type { SelectionState } from './lineEdit';
-
 export * from './lineEdit';
 
 /**
- * The state of a text field, and what it held before the last edit (`useReturnKey`), and how
- * fast Backspace comes. SwiftUI keeps the caret
- * itself, so there is no `selection` to pass on.
+ * The state of a text field: its text and caret, what it held before the last edit (`useReturnKey`), and how
+ * fast Backspace comes.
  */
 export function useFieldState(initial: string) {
   const text = useNativeState(initial);
+  const selection = useNativeState({ start: 0, end: 0 });
   const before = useNativeState(initial);
   const pace = useNativeState('');
-  return { text, before, pace, selection: undefined as SelectionState | undefined };
+  return { text, selection, before, pace };
 }
