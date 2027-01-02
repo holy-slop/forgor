@@ -110,8 +110,10 @@ describe('the caret of an emptied title', () => {
     jest.advanceTimersByTime(pause);
     await type(value);
   };
-  /** Behind the placeholder, and never the position the field already had: it doesn't take that one up. */
-  const isBehind = ({ start, end }: { start: number; end: number }) => start === 1 && end > 1;
+  /** What the field makes of a selection with the text it has (`StatefulSelectableTextField` in `@expo/ui`). */
+  const taken = (text: string, { start, end }: { start: number; end: number }) => [start, end].map(at => Math.min(at, text.length));
+  /** At the end of any text, and never the position the field already had: it doesn't take that one up. */
+  const isBehind = (selection: { start: number; end: number }) => selection.start === selection.end && selection.end > 1000;
 
   test('goes behind the placeholder', async () => {
     const { root, field, type } = await setup('Al');
@@ -162,6 +164,38 @@ describe('the caret of an emptied title', () => {
       expect(() => jest.advanceTimersByTime(1000)).not.toThrow();
       expect(selection.value).toEqual({ start: 0, end: 0 });
     }
+  });
+
+  test('is no selection of letters that were typed before the field took it up', async () => {
+    const { root, field, type } = await setup('A');
+    const { selection } = field();
+    await press(type, 1000, '');
+    for (const text of ['x' + ZWSP, 'eggs' + ZWSP, ZWSP + 'eggs']) {
+      expect(taken(text, selection.value)).toEqual([text.length, text.length]);
+    }
+    await act(async () => root.unmount());
+  });
+
+  test('a wait from an earlier hold only ever puts it behind the placeholder', async () => {
+    const { root, field, type, seen } = await setup('Alp');
+    const { selection } = field();
+    await press(type, 1000, 'Al');
+    await press(type, 500, 'A');
+    await press(type, 100, '');
+    // Typed, and emptied again at a normal pace before the 500 ms are over.
+    await press(type, 50, 'x' + ZWSP);
+    await press(type, 300, ZWSP);
+    const first = selection.value;
+    expect(isBehind(first)).toBe(true);
+    jest.advanceTimersByTime(1000);
+    expect(isBehind(selection.value)).toBe(true);
+    // And typed again: nothing more comes.
+    const last = selection.value;
+    await press(type, 100, ZWSP + 'y');
+    jest.advanceTimersByTime(1000);
+    expect(selection.value).toBe(last);
+    expect(seen).toEqual([]);
+    await act(async () => root.unmount());
   });
 
   test('is not moved by Return in a title with text', async () => {

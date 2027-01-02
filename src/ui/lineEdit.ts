@@ -137,15 +137,19 @@ const KEY_STOPS_MS = 500;
 
 /**
  * iOS: puts the caret of a field that holds only `ZWSP` behind it. A worklet. The field takes up a selection only if
- * it differs from the last one it saw, and with one letter left the caret was at 1 as well. So the end is a number
- * that none had before; the field cuts it to the text.
+ * it differs from the last one it saw, and with one letter left the caret was at 1 as well. So this is a number that
+ * none had before; the field cuts it to the text it has by then. Start and end are the same, or letters typed
+ * meanwhile would be selected and the next one would replace them.
  *
  * With the key held the caret stays in front at first: there UIKit finds nothing to delete, and stops repeating the
  * key until it is pressed again.
  */
 function putCaretBehindZwsp(text: TextState, selection: SelectionState, isHeld: boolean) {
   'worklet';
-  const put = () => { selection.value = { start: 1, end: Date.now() }; };
+  const put = () => {
+    const end = Date.now();
+    selection.value = { start: end, end };
+  };
   if (!isHeld) return put();
   // On the UI thread as well, so that it doesn't wait for a busy JS thread.
   setTimeout(() => {
